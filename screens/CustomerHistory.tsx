@@ -4,6 +4,8 @@ import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Transaction, PaymentStatus, Customer, UserRole, User, PaymentMethod, StoreSettings, TransactionType, Category } from '../types';
 import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel } from '../utils';
+import { pesanTolakanHapusTransaksi } from '../utils/pesanTolakanStok';
+import { TambahPesananModal } from '../components/TambahPesananModal';
 import { generatePrintTransactionDetail, generatePrintInvoice, buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT } from '../utils/printHelpers';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -16,6 +18,10 @@ interface CustomerHistoryProps {
 
 export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser }) => {
     const bluetooth = useBluetoothPrinter();
+
+    // Pop-up Tambah Pesanan. Komponennya sama dengan yang dipakai
+    // Riwayat & Utang — satu implementasi, dua pintu masuk.
+    const [tambahPesananTx, setTambahPesananTx] = useState<Transaction | null>(null);
     const transactions = useData(() => StorageService.getTransactions(), [], 'transactions') || [];
     const customers = useData(() => StorageService.getCustomers(), [], 'customers') || [];
     const banks = useData(() => StorageService.getBanks(), [], 'banks') || [];
@@ -259,7 +265,10 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
             alert('Transaksi berhasil dihapus. Stok barang dan pendapatan telah otomatis dikembalikan.');
         } catch (error) {
             console.error("Failed to delete transaction:", error);
-            alert("Gagal menghapus transaksi.");
+            alert(
+                pesanTolakanHapusTransaksi(error)
+                ?? "Gagal menghapus transaksi."
+            );
         }
     };
 
@@ -1272,16 +1281,11 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                             <div className="flex flex-wrap gap-2">
                                 {detailTransaction.type !== TransactionType.RETURN && (
                                     <button
-                                        onClick={() => {
-                                            if (confirm(`Buka kembali transaksi #${detailTransaction.invoiceNumber || detailTransaction.id.substring(0, 8)} untuk penambahan pesanan (Add-on Order / Reopen)?`)) {
-                                                sessionStorage.setItem('pos_reopen_transaction', JSON.stringify(detailTransaction));
-                                                window.location.href = '/pos';
-                                            }
-                                        }}
+                                        onClick={() => setTambahPesananTx(detailTransaction)}
                                         className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-3.5 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 hover:bg-indigo-100 transition-colors"
                                         title="Reopen transaksi untuk menambah pesanan barang baru"
                                     >
-                                        <RefreshCw size={16} /> Reopen / Tambah Pesanan
+                                        <RefreshCw size={16} /> Tambah Pesanan
                                     </button>
                                 )}
                                 <button
@@ -1297,6 +1301,20 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     </div>
                 </div>,
                 document.body
+            )}
+
+            {/* Pop-up Tambah Pesanan. Ditutup oleh pop-up-nya sendiri
+              * SETELAH mencetak — kalau ditutup lebih awal, komponennya
+              * terlepas di tengah pencetakan Bluetooth. Modal detail di
+              * belakangnya ditutup begitu tersimpan, karena angkanya
+              * sudah basi. */}
+            {tambahPesananTx && currentUser && (
+                <TambahPesananModal
+                    transaksi={tambahPesananTx}
+                    currentUser={currentUser}
+                    onTersimpan={() => setDetailTransaction(null)}
+                    onTutup={() => setTambahPesananTx(null)}
+                />
             )}
         </div>
     );

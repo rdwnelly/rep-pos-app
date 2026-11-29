@@ -8,12 +8,15 @@
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "eslint .",
-    "test:rules": "firebase emulators:exec --only firestore \"node tests/rules-stok.mjs && node tests/rules-bersama.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore \"node tests/rules-stok.mjs && node tests/rules-bersama.mjs && node tests/rules-hapus-transaksi.mjs && node tests/rules-bon.mjs\"",
     "test:load": "tsx tests/load-status.ts",
-    "test": "npm run test:load && npm run test:tanggal && npm run test:komisi && npm run test:guard && npm run test:rules",
+    "test": "npm run test:load && npm run test:tanggal && npm run test:komisi && npm run test:bon && npm run test:tambahan && npm run test:guard && npm run test:modal && npm run test:rules",
     "test:guard": "tsx tests/no-localstorage-role.ts",
+    "test:modal": "tsx tests/guard-modal-portal.ts",
     "test:tanggal": "tsx tests/date-window.ts",
-    "test:komisi": "node tests/klasifikasi-komisi.mjs"
+    "test:komisi": "node tests/klasifikasi-komisi.mjs",
+    "test:bon": "tsx tests/batas-bon.ts",
+    "test:tambahan": "tsx tests/tambahan-pesanan.ts"
   },
   "dependencies": {
     "@icons-pack/react-simple-icons": "^13.13.0",

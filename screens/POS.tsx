@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Trash2, User, Plus, Minus, ShoppingBag, Printer, CreditCard, Banknote, Clock, ScanLine, StickyNote, Image as ImageIcon, X, ChevronLeft, ClipboardList, CheckCircle, BadgePercent, Receipt, RefreshCw } from 'lucide-react';
+import { Search, Trash2, User, Plus, Minus, ShoppingBag, Printer, CreditCard, Banknote, Clock, ScanLine, StickyNote, Image as ImageIcon, X, ChevronLeft, ClipboardList, CheckCircle, BadgePercent, Receipt } from 'lucide-react';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Product, CartItem, PaymentStatus, Transaction, PaymentMethod, User as UserType, Customer, StoreSettings, TransactionType, Category, TravelBookingCommission, CommissionMethod, CommissionStatus, OpenBill } from '../types';
@@ -15,6 +15,8 @@ import { VisitorServiceType } from '../types';
 import { analyzeVisitorServices } from '../utils/visitorEstimate';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
+import { periksaBon, sisaBonPelanggan, bisaDibebaniBon, metodeBon } from '../utils/batasBon';
+import { BATAS_PERINGATAN_BON, BATAS_TOLAK_BON } from '../types';
 
 const FlyingItem = ({ item, cartRect }: { item: any, cartRect?: DOMRect }) => {
   const [animate, setAnimate] = useState(false);
@@ -91,38 +93,20 @@ export const POS: React.FC = () => {
 
   // Open Bill State
   const openBills = useData(() => StorageService.getOpenBills(), [], 'open_bills') || [];
+
+  // Hanya transaksi yang MASIH berutang, bukan seluruh riwayat. Kuerinya
+  // sudah disaring di server (paymentStatus in SEBAGIAN/BELUM_LUNAS),
+  // jadi layar kasir tidak ikut mengunduh ribuan transaksi lunas hanya
+  // untuk menghitung batas BON. Dipakai juga untuk menampilkan BON lama
+  // pelanggan di modal pembayaran, sebelum kasir menekan simpan.
+  const transaksiTerutang = useData(() => StorageService.getOutstandingTransactions(), [], 'transactions') || [];
   const [activeOpenBillId, setActiveOpenBillId] = useState<string | null>(null);
   const [showOpenBillsModal, setShowOpenBillsModal] = useState(false);
   const [openBillSearch, setOpenBillSearch] = useState('');
 
-  // Reopen / Add-on Order State
-  const [reopenTx, setReopenTx] = useState<Transaction | null>(null);
-
   // Pendataan pengunjung muncul setelah keranjang direset, agar kasir
   // tidak tertahan dan dapat langsung melayani antrean berikutnya.
   const [visitorPrefill, setVisitorPrefill] = useState<VisitorPrefill | null>(null);
-
-  // Check sessionStorage for Reopen Transaction payload on mount
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem('pos_reopen_transaction');
-      if (raw) {
-        const tx: Transaction = JSON.parse(raw);
-        sessionStorage.removeItem('pos_reopen_transaction');
-
-        setReopenTx(tx);
-        setCart(tx.items || []);
-        setCustomerName(tx.customerName || 'Pelanggan Umum');
-        setCustomerPhone(tx.customerPhone || '');
-        setTableNumber(tx.tableNumber || '');
-        setDiscount(tx.discount || 0);
-        setDiscountType(tx.discountType || 'FIXED');
-        setSelectedCustomerId(tx.customerId || '');
-      }
-    } catch (e) {
-      console.error("Error reading reopen transaction payload:", e);
-    }
-  }, []);
 
   // Create/Edit Open Bill Popup Modal State
   const [showCreateOpenBillModal, setShowCreateOpenBillModal] = useState(false);
@@ -131,11 +115,10 @@ export const POS: React.FC = () => {
   const [openBillPhoneInput, setOpenBillPhoneInput] = useState('');
   const [openBillNoteInput, setOpenBillNoteInput] = useState('');
 
-  // Reset Cart & Open Bill & Reopen State
+  // Reset Cart & Open Bill State
   const resetCartAndState = () => {
     setCart([]);
     setActiveOpenBillId(null);
-    setReopenTx(null);
     setSelectedCustomerId('');
     setCustomerName('Pelanggan Umum');
     setCustomerPhone('');
@@ -529,14 +512,19 @@ export const POS: React.FC = () => {
     return Math.max(0, subtotal - discountAmountValue);
   }, [subtotal, discountAmountValue]);
 
-  const reopenPreviousPaid = useMemo(() => {
-    return reopenTx ? (reopenTx.amountPaid || 0) : 0;
-  }, [reopenTx]);
-
-  const reopenDeficit = useMemo(() => {
-    if (!reopenTx) return 0;
-    return Math.max(0, totalAmount - reopenPreviousPaid);
-  }, [reopenTx, totalAmount, reopenPreviousPaid]);
+  /**
+   * BON pelanggan ini yang sudah ada, dihitung ulang setiap kali
+   * pelanggannya berganti. Ditampilkan di modal pembayaran supaya
+   * kasir melihat angkanya SEBELUM menekan simpan — bukan setelah
+   * ditolak.
+   */
+  const bonLamaPelanggan = useMemo(
+    () => sisaBonPelanggan(
+      transaksiTerutang,
+      { customerId: selectedCustomerId, customerName },
+    ),
+    [transaksiTerutang, selectedCustomerId, customerName],
+  );
 
   const filteredProducts = useMemo(() => {
     return products.filter(p => {
@@ -587,7 +575,7 @@ export const POS: React.FC = () => {
     }
 
     let paid = (paymentMethod === PaymentMethod.TRANSFER || paymentMethod === PaymentMethod.QRIS)
-      ? (reopenTx ? reopenDeficit : totalAmount)
+      ? totalAmount
       : (parseFloat(amountPaid) || 0);
 
     // Validation: Check for zero price items
@@ -619,91 +607,6 @@ export const POS: React.FC = () => {
       return;
     }
 
-    // Reopen Transaction Checkout Mode
-    if (reopenTx) {
-      const selectedBank = banks.find(b => b.id === selectedBankId);
-      const paid = (paymentMethod === PaymentMethod.TRANSFER || paymentMethod === PaymentMethod.QRIS)
-        ? reopenDeficit
-        : (parseFloat(amountPaid) || 0);
-      const totalPaid = reopenPreviousPaid + paid;
-
-      if (totalPaid < totalAmount && paymentMethod !== PaymentMethod.TEMPO && paymentMethod !== PaymentMethod.BON && paymentMethod !== PaymentMethod.TRANSFER && paymentMethod !== PaymentMethod.QRIS) {
-        alert(`Pembayaran kurang! Sisa kekurangan: ${formatIDR(reopenDeficit)}.`);
-        return;
-      }
-
-      if (paymentMethod === PaymentMethod.TRANSFER && !selectedBankId) {
-        alert('Silakan pilih rekening bank tujuan transfer.');
-        return;
-      }
-
-      const revCount = (reopenTx.revisionCount || 0) + 1;
-      const baseInv = reopenTx.invoiceNumber
-        ? reopenTx.invoiceNumber.replace(/-Rev\d+$/i, '')
-        : `INV-${reopenTx.id.substring(0, 6)}`;
-      const newInvoiceNumber = `${baseInv}-Rev${revCount}`;
-
-      const newPaymentHistoryItem = paid > 0 ? {
-        id: generateId(),
-        date: toCanonicalDate(),
-        amount: paid,
-        method: paymentMethod,
-        bankId: selectedBankId,
-        bankName: selectedBank?.bankName,
-        note: `Tambahan Pesanan (${newInvoiceNumber})`
-      } : null;
-
-      const isDebt = totalPaid < totalAmount;
-      const status = isDebt ? (totalPaid > 0 ? PaymentStatus.PARTIAL : PaymentStatus.UNPAID) : PaymentStatus.PAID;
-
-      const updatedTransaction: Transaction = {
-        ...reopenTx,
-        items: [...cart],
-        subtotal,
-        discount,
-        discountType,
-        discountAmount: discountAmountValue,
-        totalAmount,
-        amountPaid: totalPaid,
-        change: totalPaid - totalAmount,
-        paymentStatus: status,
-        paymentMethod: paymentMethod,
-        paymentNote: paymentNote || reopenTx.paymentNote,
-        bankId: selectedBankId || reopenTx.bankId,
-        bankName: selectedBank?.bankName || reopenTx.bankName,
-        customerName: customerName || reopenTx.customerName,
-        customerPhone: customerPhone || reopenTx.customerPhone,
-        tableNumber: tableNumber || reopenTx.tableNumber,
-        invoiceNumber: newInvoiceNumber,
-        revisionCount: revCount,
-        paymentHistory: newPaymentHistoryItem
-          ? [...(reopenTx.paymentHistory || []), newPaymentHistoryItem]
-          : (reopenTx.paymentHistory || []),
-        updatedAt: new Date().toISOString()
-      };
-
-      try {
-        await StorageService.updateTransaction(updatedTransaction);
-
-        const settings = await StorageService.getStoreSettings();
-        printReceipt(updatedTransaction, settings, {
-          qrisCode: selectedBank?.qrisCode,
-          bankName: selectedBank?.bankName
-        });
-
-        playBeep();
-        alert(`✓ Reopen Transaksi #${newInvoiceNumber} berhasil diproses!`);
-
-        resetCartAndState();
-        setShowPaymentModal(false);
-        setShowSuccessModal(true);
-        setTimeout(() => setShowSuccessModal(false), 3000);
-      } catch (err) {
-        console.error("Reopen Checkout Error:", err);
-        alert("Gagal memproses Reopen Transaksi.");
-      }
-      return;
-    }
 
     // Validation
     if ((paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON) && paid === 0) {
@@ -718,6 +621,27 @@ export const POS: React.FC = () => {
 
     if (paymentMethod === PaymentMethod.TRANSFER && !selectedBankId) {
       alert('Silakan pilih rekening bank tujuan transfer.');
+      return;
+    }
+
+    // ── Batas BON ─────────────────────────────────────────────────
+    // Diperiksa SETELAH semua validasi lain dan SEBELUM dokumennya
+    // dibangun, supaya tidak ada transaksi separuh jadi kalau ditolak.
+    //
+    // Yang dibandingkan bukan nilai transaksi ini, tapi total utang
+    // pelanggan setelahnya. Lihat utils/batasBon.ts.
+    const putusan = periksaBon({
+      metode: paymentMethod,
+      totalAmount,
+      amountPaid: paid,
+      pelanggan: { customerId: selectedCustomerId, customerName },
+      transaksiTerutang,
+    });
+    if (putusan?.keputusan === 'tolak') {
+      alert(putusan.pesan);
+      return;
+    }
+    if (putusan?.keputusan === 'peringatan' && !confirm(putusan.pesan)) {
       return;
     }
 
@@ -1110,33 +1034,6 @@ export const POS: React.FC = () => {
             </div>
           )}
 
-          {/* Active Reopen Transaction Banner */}
-          {reopenTx && (
-            <div className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-2 rounded-xl flex flex-col gap-1 text-xs font-bold mb-2 shadow-md animate-fade-in border border-blue-400 shrink-0">
-              <div className="flex justify-between items-center">
-                <div className="flex items-center gap-1.5">
-                  <RefreshCw size={14} className="animate-spin-slow" />
-                  <span className="text-[11px]">REOPEN: Struk #{reopenTx.invoiceNumber || reopenTx.id.substring(0, 8)}</span>
-                </div>
-                <button
-                  onClick={() => {
-                    if (confirm("Batalkan mode Reopen? Pesanan akan direset.")) {
-                      resetCartAndState();
-                    }
-                  }}
-                  className="bg-white/20 hover:bg-white/30 text-white px-1.5 py-0.5 rounded text-[9px] uppercase font-black"
-                >
-                  Batal
-                </button>
-              </div>
-              <div className="flex justify-between text-[10px] text-blue-100 font-mono mt-0.5 pt-0.5 border-t border-blue-400/40">
-                <span>Sudah Dibayar: {formatIDR(reopenPreviousPaid)}</span>
-                <span className="font-extrabold text-yellow-300">
-                  Kekurangan: {formatIDR(reopenDeficit)}
-                </span>
-              </div>
-            </div>
-          )}
 
           {/* Customer & Agent Selector Card */}
           <div className="mb-2 p-2 bg-white rounded-xl border border-slate-200 shadow-2xs shrink-0 space-y-1.5">
@@ -1290,7 +1187,7 @@ export const POS: React.FC = () => {
                     alert('Diskon tidak valid: Tidak boleh melebihi subtotal');
                     return;
                   }
-                  setAmountPaid(reopenTx ? (reopenDeficit > 0 ? reopenDeficit.toString() : '') : '');
+                  setAmountPaid('');
                   setShowPaymentModal(true);
                 }}
                 disabled={cart.length === 0}
@@ -1298,7 +1195,7 @@ export const POS: React.FC = () => {
                 title="Bayar dan selesaikan transaksi"
               >
                 <Printer size={15} />
-                <span>{reopenTx ? 'Bayar Kekurangan' : 'Bayar'}</span>
+                <span>Bayar</span>
               </button>
             </div>
 
@@ -1433,18 +1330,6 @@ export const POS: React.FC = () => {
                     <span>TOTAL</span>
                     <span>{formatIDR(totalAmount)}</span>
                   </div>
-                  {reopenTx && (
-                    <div className="mt-3 pt-2 border-t border-blue-200 text-xs font-sans bg-blue-50/80 p-2.5 rounded-xl border border-blue-200">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Sudah Dibayar:</span>
-                        <span className="font-semibold">{formatIDR(reopenPreviousPaid)}</span>
-                      </div>
-                      <div className="flex justify-between font-extrabold text-amber-700 mt-1 text-sm">
-                        <span>Wajib Dibayar (Kekurangan):</span>
-                        <span>{formatIDR(reopenDeficit)}</span>
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
 
@@ -1627,12 +1512,63 @@ export const POS: React.FC = () => {
                     </div>
                   )}
 
-                  {(paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON || (paymentMethod === PaymentMethod.CASH && parseFloat(amountPaid) < totalAmount)) && (
-                    <div className="p-4 bg-orange-50 rounded-xl border border-orange-200 flex justify-between items-center animate-fade-in">
-                      <span className="text-orange-700 font-bold uppercase tracking-wider text-sm">Sisa Hutang BON</span>
-                      <span className="text-xl md:text-2xl font-black text-orange-600">{formatIDR(totalAmount - (parseFloat(amountPaid) || 0))}</span>
-                    </div>
-                  )}
+                  {(paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON || (paymentMethod === PaymentMethod.CASH && parseFloat(amountPaid) < totalAmount)) && (() => {
+                    const bonBaru = totalAmount - (parseFloat(amountPaid) || 0);
+                    const totalBon = bonBaru + bonLamaPelanggan;
+                    const tanpaNama = metodeBon(paymentMethod)
+                      && !bisaDibebaniBon({ customerId: selectedCustomerId, customerName });
+                    const ditolak = metodeBon(paymentMethod) && totalBon > BATAS_TOLAK_BON;
+                    const diperingatkan = metodeBon(paymentMethod)
+                      && !ditolak && totalBon > BATAS_PERINGATAN_BON;
+
+                    // Warna panel mengikuti keputusan, bukan sekadar hiasan:
+                    // merah berarti simpan akan ditolak, kuning berarti
+                    // boleh tapi sudah dekat batas.
+                    const warna = (ditolak || tanpaNama)
+                      ? 'bg-rose-50 border-rose-300'
+                      : diperingatkan
+                        ? 'bg-amber-50 border-amber-300'
+                        : 'bg-orange-50 border-orange-200';
+
+                    return (
+                      <div className={`p-4 rounded-xl border animate-fade-in space-y-2 ${warna}`}>
+                        <div className="flex justify-between items-center">
+                          <span className="text-orange-700 font-bold uppercase tracking-wider text-sm">Sisa Hutang BON</span>
+                          <span className="text-xl md:text-2xl font-black text-orange-600">{formatIDR(bonBaru)}</span>
+                        </div>
+
+                        {bonLamaPelanggan > 0 && (
+                          <div className="pt-2 border-t border-orange-200/70 space-y-1">
+                            <div className="flex justify-between items-center text-[13px]">
+                              <span className="text-slate-600 font-semibold">BON lama {customerName}</span>
+                              <span className="font-bold text-slate-700">{formatIDR(bonLamaPelanggan)}</span>
+                            </div>
+                            <div className="flex justify-between items-center text-[13px]">
+                              <span className="text-slate-800 font-bold uppercase tracking-wide">Total BON</span>
+                              <span className="font-black text-slate-900">{formatIDR(totalBon)}</span>
+                            </div>
+                          </div>
+                        )}
+
+                        {tanpaNama && (
+                          <p className="text-[13px] font-bold text-rose-700 leading-snug pt-1">
+                            BON butuh nama pelanggan — isi dulu nama atau pilih pelanggan terdaftar.
+                          </p>
+                        )}
+                        {!tanpaNama && ditolak && (
+                          <p className="text-[13px] font-bold text-rose-700 leading-snug pt-1">
+                            Melebihi batas {formatIDR(BATAS_TOLAK_BON)}. BON akan ditolak —
+                            {customerName} harus melunasi {formatIDR(totalBon - BATAS_TOLAK_BON)} lebih dulu.
+                          </p>
+                        )}
+                        {!tanpaNama && diperingatkan && (
+                          <p className="text-[13px] font-bold text-amber-800 leading-snug pt-1">
+                            Sudah melewati {formatIDR(BATAS_PERINGATAN_BON)}. Sisa ruang BON {formatIDR(BATAS_TOLAK_BON - totalBon)}.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Fixed Footer Action */}
@@ -1645,7 +1581,7 @@ export const POS: React.FC = () => {
                           alert("Pilih rekening bank tujuan terlebih dahulu!");
                           return;
                         }
-                        setAmountPaid(reopenTx ? reopenDeficit.toString() : totalAmount.toString());
+                        setAmountPaid(totalAmount.toString());
                         setShowQrisModal(true);
                       } else {
                         handleCheckout();

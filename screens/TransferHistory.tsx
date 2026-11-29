@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiService } from '../services/api';
 import { PaymentMethod, User, Transaction, Purchase, StoreSettings } from '../types';
 import { Loading } from '../components/Loading';
@@ -688,9 +689,29 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                 </div>
             </div>
 
-            {/* Receipt Modal (Pop-up Lihat Nota Transfer) */}
-            {selectedReceipt && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
+            {/*
+              * Nota transfer — WAJIB lewat portal ke <body>.
+              *
+              * Modal ini sempat tidak terlihat sama sekali, dan
+              * penyebabnya bukan di modalnya: div akar layar ini memakai
+              * `animate-fade-in`, yang animasinya berakhir pada
+              * `transform: translateY(0)` dengan fill-mode `forwards`.
+              * Nilai itu BUKAN `none`, jadi transform-nya menetap selamanya
+              * — dan elemen yang punya transform menjadi containing block
+              * bagi semua anak `position: fixed` di dalamnya.
+              *
+              * Akibatnya `fixed inset-0` tidak lagi mengacu ke layar, tapi
+              * ke kotak div akar yang tingginya setinggi seluruh tabel.
+              * Modalnya tetap dirender, hanya saja diletakkan di puncak
+              * kotak itu dan terjebak dalam stacking context-nya — di luar
+              * pandangan, dan di bawah elemen lain.
+              *
+              * Portal memindahkannya ke <body>, keluar dari ancestor yang
+              * ber-transform. Itu sebabnya seluruh modal lain di aplikasi
+              * ini memakai createPortal; layar ini saja yang terlewat.
+              */}
+            {selectedReceipt && createPortal(
+                <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
                     <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden animate-scale-up">
                         {/* Header Modal */}
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
@@ -808,7 +829,8 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

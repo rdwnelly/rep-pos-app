@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { resolveReportRowName } from '../utils/categoryMapping';
 import { StorageService } from '../services/storage';
@@ -3349,8 +3350,14 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
             {/* ======================================================== */}
             {/* MODAL INPUT MANUAL PENGELUARAN OPERASIONAL (OPEX) */}
             {/* ======================================================== */}
-            {showExpenseModal && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 animate-fade-in print:hidden">
+            {/* Modal ini dirender lewat portal ke <body>. Div akar layar
+              * memakai `animate-fade-in`, yang berakhir pada sebuah nilai
+              * `transform` dengan fill-mode `forwards` — nilainya menetap dan
+              * menjadikan div itu containing block bagi anak `position:
+              * fixed`, sehingga `inset-0` mengacu ke kotak div, bukan ke
+              * layar, dan modalnya tidak terlihat. Lihat tailwind.config.js. */}
+            {showExpenseModal && createPortal(
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[60] p-3 animate-fade-in print:hidden">
                     <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh]">
                         {/* Modal Header */}
                         <div className="px-5 py-4 bg-gradient-to-r from-rose-700 to-rose-900 text-white flex justify-between items-center shrink-0">
@@ -3563,12 +3570,19 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                             </div>
                         </form>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             {/* Category Details Modal for Multiple Items */}
-            {categoryDetailsModal && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-3 animate-fade-in print:hidden">
+            {/* Modal ini dirender lewat portal ke <body>. Div akar layar
+              * memakai `animate-fade-in`, yang berakhir pada sebuah nilai
+              * `transform` dengan fill-mode `forwards` — nilainya menetap dan
+              * menjadikan div itu containing block bagi anak `position:
+              * fixed`, sehingga `inset-0` mengacu ke kotak div, bukan ke
+              * layar, dan modalnya tidak terlihat. Lihat tailwind.config.js. */}
+            {categoryDetailsModal && createPortal(
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[60] p-3 animate-fade-in print:hidden">
                     <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
                         <div className="px-5 py-4 bg-slate-900 text-white flex justify-between items-center shrink-0">
                             <div className="flex items-center gap-2.5">
@@ -3652,7 +3666,8 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

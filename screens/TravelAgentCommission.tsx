@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
@@ -1397,8 +1398,8 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
       )}
 
       {/* Modal: Tambah / Edit Driver & Guide */}
-      {isAgentModalOpen && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+      {isAgentModalOpen && createPortal(
+        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-3xl max-w-lg w-full p-3 md:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -1572,12 +1573,13 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Catat / Edit Komisi Booking */}
-      {isCommissionModalOpen && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+      {isCommissionModalOpen && createPortal(
+        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-3xl max-w-lg w-full p-3 md:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -1789,12 +1791,13 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Cairkan / Bayar Komisi Driver */}
-      {disbursingCommission && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+      {disbursingCommission && createPortal(
+        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-3xl max-w-md w-full p-3 md:p-6 shadow-2xl space-y-4 animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -1879,7 +1882,8 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Confirmation Modal */}

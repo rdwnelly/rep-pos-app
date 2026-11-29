@@ -39,13 +39,11 @@ const CustomerHistory = lazyScreen(() => import("../../screens/CustomerHistory")
 const Dashboard = lazyScreen(() => import("../../screens/Dashboard"), "Dashboard");
 const Finance = lazyScreen(() => import("../../screens/Finance"), "Finance");
 const MonthlyReport = lazyScreen(() => import("../../screens/MonthlyReport"), "MonthlyReport");
-const People = lazyScreen(() => import("../../screens/People"), "People");
 const Products = lazyScreen(() => import("../../screens/Products"), "Products");
 const RealStockCheck = lazyScreen(() => import("../../screens/RealStockCheck"), "RealStockCheck");
 const ReturnHistory = lazyScreen(() => import("../../screens/ReturnHistory"), "ReturnHistory");
 const Settings = lazyScreen(() => import("../../screens/Settings"), "Settings");
 const SoldItems = lazyScreen(() => import("../../screens/SoldItems"), "SoldItems");
-const SupplierHistory = lazyScreen(() => import("../../screens/SupplierHistory"), "SupplierHistory");
 const TransferHistory = lazyScreen(() => import("../../screens/TransferHistory"), "TransferHistory");
 const TravelAgentCommission = lazyScreen(() => import("../../screens/TravelAgentCommission"), "TravelAgentCommission");
 const VisitorData = lazyScreen(() => import("../../screens/VisitorData"), "VisitorData");
@@ -76,10 +74,8 @@ const pageMap: Record<
     requiresCurrentUser: true,
     defaultTab: "history",
   },
-  people: { component: People },
   finance: { component: Finance, requiresCurrentUser: true },
   customer_history: { component: CustomerHistory, requiresCurrentUser: true },
-  supplier_history: { component: SupplierHistory, requiresCurrentUser: true },
   travel_commission: { component: TravelAgentCommission, requiresCurrentUser: true },
   visitor_data: { component: VisitorData, requiresCurrentUser: true },
   real_stock_check: { component: RealStockCheck, requiresCurrentUser: true },

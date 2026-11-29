@@ -227,6 +227,42 @@ service cloud.firestore {
         return incoming().get('change', 0) == incoming().amountPaid - incoming().totalAmount;
       }
 
+      // ── Batas BON ────────────────────────────────────────────
+      //
+      // Yang bisa ditegakkan di sini HANYA nilai satu transaksi.
+      // Aturan Firestore tidak bisa menjumlahkan dokumen, jadi batas
+      // AKUMULASI per pelanggan — yang sebenarnya jadi aturan utamanya —
+      // hanya dijaga di layar (utils/batasBon.ts). Penjaga di sini
+      // menutup kasus yang paling kasar: satu BON yang nilainya sendiri
+      // sudah melewati batas.
+      //
+      // Jadi ini bukan penjaga yang lengkap, dan sengaja tidak
+      // dipura-purakan lengkap. Angkanya harus sama dengan
+      // BATAS_TOLAK_BON di types.ts; tests/no-localstorage-role.ts
+      // gagal kalau keduanya melenceng.
+      function isBon() {
+        return incoming().get('paymentMethod', 'CASH') in ['BON', 'TEMPO'];
+      }
+
+      function sisaBon(d) {
+        return d.get('totalAmount', 0) - d.get('amountPaid', 0);
+      }
+
+      function bonBaruTidakLebihBatas() {
+        return !isBon() || sisaBon(incoming()) <= 1000000;
+      }
+
+      // Syarat kedua menanggung beban yang sama seperti pada penjaga
+      // stok: dokumen yang sisanya TERLANJUR di atas batas akan
+      // tertolak pada setiap update — termasuk saat dicicil — kalau
+      // hanya dicek "<= batas". Utang itu lalu terkunci dan tidak bisa
+      // dilunasi sama sekali. Karena itu menurunkan sisa selalu boleh.
+      function bonTidakBertambahLewatBatas() {
+        return !isBon()
+               || sisaBon(incoming()) <= 1000000
+               || sisaBon(incoming()) <= sisaBon(resource.data);
+      }
+
       // Kasir tidak boleh mengatribusikan transaksi ke orang lain.
       // Admin ke atas boleh, karena perlu untuk input susulan/backdate.
       function isAttributedToSelf() {
@@ -256,6 +292,7 @@ service cloud.firestore {
                     && hasValidSign()
                     && hasConsistentDiscount()
                     && hasConsistentChange()
+                    && bonBaruTidakLebihBatas()
                     && (isAdmin() || isAttributedToSelf());
 
       // Update dipakai untuk angsuran, retur, dan reopen. Bentuk dan
@@ -267,6 +304,7 @@ service cloud.firestore {
                     && hasValidTypes()
                     && hasValidSign()
                     && hasConsistentDiscount()
+                    && bonTidakBertambahLewatBatas()
                     && (
                       isAdmin()
                       || (
@@ -276,7 +314,30 @@ service cloud.firestore {
                       )
                     );
 
-      allow delete: if isAuthenticated() && isOwnerUp();
+      // Hapus dibuka untuk SEMUA peran yang login.
+      //
+      // Sebelumnya hanya OWNER ke atas. Di lapangan yang menemukan salah
+      // input adalah petugas yang menjaga kasir saat itu — salah jumlah,
+      // salah pelanggan, atau struk dobel — dan dia harus bisa langsung
+      // membatalkannya, bukan menunggu pemilik datang. Yang terjadi
+      // sebelumnya: tombol Hapus tetap terlihat di layar Keuangan dan
+      // Riwayat Pelanggan untuk semua peran, lalu ditolak server dengan
+      // "Missing or insufficient permissions". Menu terbuka, tulisannya
+      // ditolak — bentuk kebingungan yang sama seperti pada opname stok.
+      //
+      // Yang hilang karena ini: penghapusan tidak lagi terbatas pada
+      // pemilik. Jejaknya tetap ada di luar Firestore (log Firebase),
+      // tapi di dalam aplikasi transaksi yang dihapus memang hilang.
+      // Itu konsekuensi yang diminta, dan dicatat di sini supaya tidak
+      // ditemukan lagi sebagai kejutan.
+      //
+      // Satu batch penghapusan menyentuh tiga koleksi lain — products
+      // (stok dikembalikan), cashflow (cermin pendapatan), dan
+      // travel_commissions (komisi agen). Karena batch bersifat atomik,
+      // membuka aturan di sini saja tidak cukup: aturan kedua koleksi
+      // terakhir ikut dibuka di bawah. Lihat deleteTransaction()
+      // di services/firestore.ts.
+      allow delete: if isAuthenticated();
     }
 
     // ─── Purchases ───────────────────────────────────────────────
@@ -315,8 +376,32 @@ service cloud.firestore {
       // kalau tidak, nominalnya tertinggal dan beban operasional di
       // Tutup Buku jadi lebih besar dari kenyataan. Admin (pengelola
       // buku kas) dan petugas pencatatnya sendiri yang boleh.
+      // Baris kas yang lahir dari sebuah transaksi atau pembelian
+      // selalu memegang referenceId-nya. Ia bukan catatan mandiri,
+      // melainkan cermin: saat transaksinya dihapus, cerminnya harus
+      // ikut terhapus dalam batch yang sama, atau pendapatan hari itu
+      // tetap tercatat padahal penjualannya sudah tidak ada.
+      function isCerminTransaksi() {
+        return resource.data.get('referenceId', '') != '';
+      }
+
+      // Penghapusan catatan kas yang DICATAT MANUAL tetap hak OWNER ke
+      // atas — itu buku kas, bukan cermin.
+      //
+      // Dua pengecualiannya:
+      //   - catatan bersumber Berita Acara: baris itu cuma cerminan
+      //     arsip harian, dan ketika barisnya dihapus di modul Berita
+      //     Acara, cerminannya WAJIB bisa ikut terhapus — kalau tidak,
+      //     nominalnya tertinggal dan beban operasional di Tutup Buku
+      //     jadi lebih besar dari kenyataan;
+      //   - catatan ber-referenceId: cermin transaksi/pembelian, ikut
+      //     terhapus bersama induknya. Dibuka untuk semua peran karena
+      //     penghapusan transaksi kini juga dibuka untuk semua peran;
+      //     kalau tidak, batch-nya gagal utuh dan tombol Hapus kembali
+      //     ditolak tanpa sebab yang terlihat.
       allow delete: if isAuthenticated()
                     && (isOwnerUp()
+                        || isCerminTransaksi()
                         || (isBeritaAcaraEntry() && (isAdmin() || isOwnBeritaAcaraEntry())));
     }
 
@@ -475,7 +560,15 @@ service cloud.firestore {
       allow create: if isAuthenticated();
 
       // Koreksi dan pelunasan komisi tetap bukan pekerjaan Gudang.
-      allow update, delete: if isAuthenticated() && !isWarehouse();
+      allow update: if isAuthenticated() && !isWarehouse();
+
+      // Hapus dibuka untuk semua peran. Bukan karena Gudang perlu
+      // mengelola komisi, tapi karena menghapus transaksi beragen
+      // menghapus komisinya dalam batch yang sama. Dengan larangan di
+      // sini, peran Gudang gagal menghapus transaksi beragen mana pun —
+      // dan pesannya hanya "insufficient permissions", tanpa petunjuk
+      // bahwa penyebabnya ada di koleksi lain.
+      allow delete: if isAuthenticated();
     }
   }
 }

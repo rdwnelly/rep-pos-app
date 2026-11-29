@@ -14,6 +14,7 @@ import {
   CommissionMethod, CommissionStatus
 } from '../types';
 import { formatIDR, formatNumber, generateId, formatDate, toMySQLDate } from '../utils';
+import { periksaBon } from '../utils/batasBon';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
@@ -84,6 +85,11 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
   const categories = useData(() => StorageService.getCategories(), [], 'categories') || [];
   const travelAgents = useData(() => StorageService.getTravelAgents(), [], 'travel_agents') || [];
   const storeSettings = useData(() => StorageService.getStoreSettings(), [], 'store_settings');
+
+  // Batas BON berlaku sama untuk entri susulan. Tanpa ini, BON yang
+  // ditolak di Kasir tinggal dimasukkan ulang dari sini — batasnya ada
+  // tapi punya pintu belakang.
+  const transaksiTerutang = useData(() => StorageService.getOutstandingTransactions(), [], 'transactions') || [];
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('');
@@ -417,6 +423,21 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
 
     if (paymentMethod === PaymentMethod.TRANSFER && !selectedBankId) {
       alert('Silakan pilih rekening bank tujuan transfer.');
+      return;
+    }
+
+    const putusanBonSusulan = periksaBon({
+      metode: paymentMethod,
+      totalAmount,
+      amountPaid: paid,
+      pelanggan: { customerId: selectedCustomerId, customerName },
+      transaksiTerutang,
+    });
+    if (putusanBonSusulan?.keputusan === 'tolak') {
+      alert(putusanBonSusulan.pesan);
+      return;
+    }
+    if (putusanBonSusulan?.keputusan === 'peringatan' && !confirm(putusanBonSusulan.pesan)) {
       return;
     }
 

@@ -350,40 +350,14 @@ export const StorageService = {
     notifyListeners('products');
   },
 
-  // Customers
+  // Customers & Suppliers — hanya dibaca. Penulisnya dulu layar
+  // "Daftar Kontak", yang sudah dihapus permanen. Lihat catatan di
+  // services/firestore.ts.
   getCustomers: async (): Promise<Customer[]> => {
     return await ApiService.getCustomers();
   },
-  saveCustomer: async (cust: Customer) => {
-    if (!cust.id) await ApiService.saveCustomer(cust);
-    else await ApiService.updateCustomer(cust);
-    notifyListeners('customers');
-  },
-  deleteCustomer: async (id: string) => {
-    await ApiService.deleteCustomer(id);
-    notifyListeners('customers');
-  },
-  saveCustomersBulk: async (newCustomers: Customer[]) => {
-    await ApiService.saveCustomersBulk(newCustomers);
-    notifyListeners('customers');
-  },
-
-  // Suppliers
   getSuppliers: async (): Promise<Supplier[]> => {
     return await ApiService.getSuppliers();
-  },
-  saveSupplier: async (sup: Supplier) => {
-    if (!sup.id) await ApiService.saveSupplier(sup);
-    else await ApiService.updateSupplier(sup);
-    notifyListeners('suppliers');
-  },
-  deleteSupplier: async (id: string) => {
-    await ApiService.deleteSupplier(id);
-    notifyListeners('suppliers');
-  },
-  saveSuppliersBulk: async (newSuppliers: Supplier[]) => {
-    await ApiService.saveSuppliersBulk(newSuppliers);
-    notifyListeners('suppliers');
   },
 
   // Transactions (Sales)
@@ -439,6 +413,25 @@ export const StorageService = {
     }
     return result;
   },
+  /**
+   * Tambahan pesanan: menulis transaksi DAN mengurangi stok barang yang
+   * baru ditambahkan, dalam satu batch. Lihat catatan panjang di
+   * services/firestore.ts soal mengapa ini bukan updateTransaction.
+   */
+  tambahPesananTransaksi: async (
+    transaction: Transaction,
+    tambahan: { id: string; qty: number }[],
+  ): Promise<Transaction> => {
+    const hasil = await ApiService.tambahPesananTransaksi(transaction, tambahan);
+    notifyListeners('transactions');
+    notifyListeners('products');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('transactions_updated'));
+      window.dispatchEvent(new Event('products_updated'));
+    }
+    return hasil;
+  },
+
   updateTransaction: async (transaction: Transaction) => {
     await ApiService.updateTransaction(transaction);
     notifyListeners('transactions');

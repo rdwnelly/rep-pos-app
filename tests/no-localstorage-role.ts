@@ -115,3 +115,32 @@ if (beda.length) {
   process.exit(1);
 }
 console.log(`  ✓ batas stok sama di types.ts dan firestore.rules (${diTypes[1]}), ${diRules.length} tempat\n`);
+
+/**
+ * Batas BON ditulis di dua tempat dengan alasan yang sama, dan dengan
+ * satu perbedaan penting: firestore.rules HANYA bisa menegakkan nilai
+ * satu transaksi, karena aturan Firestore tidak bisa menjumlahkan
+ * dokumen. Batas akumulasi per pelanggan ditegakkan di layar
+ * (utils/batasBon.ts). Yang dijaga di sini adalah angkanya tetap sama —
+ * kalau melenceng, layar menolak pada angka yang berbeda dari server,
+ * dan tidak ada satu pun pesan yang menjelaskan selisihnya.
+ */
+const bonDiTypes = sumberTypes.match(/BATAS_TOLAK_BON\s*=\s*([\d_]+)/);
+const bonDiRules = [...sumberRules.matchAll(/sisaBon\(incoming\(\)\)\s*<=\s*(\d+)/g)].map((m) => m[1]);
+
+if (!bonDiTypes) {
+  console.log('  ✗ BATAS_TOLAK_BON tidak ditemukan di types.ts');
+  process.exit(1);
+}
+if (bonDiRules.length === 0) {
+  console.log('  ✗ batas BON tidak ditemukan di firestore.rules');
+  process.exit(1);
+}
+const bonTypes = bonDiTypes[1].replace(/_/g, '');
+const bonBeda = bonDiRules.filter((n) => n !== bonTypes);
+if (bonBeda.length) {
+  console.log(`  ✗ batas BON berbeda — types.ts=${bonTypes}, firestore.rules=${bonDiRules.join(',')}`);
+  console.log('      Samakan keduanya.\n');
+  process.exit(1);
+}
+console.log(`  ✓ batas BON sama di types.ts dan firestore.rules (${bonTypes}), ${bonDiRules.length} tempat\n`);

@@ -406,26 +406,24 @@ export const FirestoreService = {
   saveProductsBulk: async (newProducts: Product[]) =>
     saveEntityBulk<Product>("products", newProducts),
 
+  /**
+   * Pelanggan & supplier: tinggal BACA saja.
+   *
+   * Layar "Daftar Kontak (Pelanggan & Supplier)" dihapus permanen, dan
+   * ia satu-satunya yang menulis ke kedua koleksi ini — jadi
+   * saveCustomer, deleteCustomer, saveSupplier, deleteSupplier, dan
+   * kedua versi bulk-nya ikut dihapus daripada ditinggalkan sebagai
+   * kode yang tidak bisa dicapai siapa pun.
+   *
+   * Datanya sendiri TIDAK dihapus: koleksi customers dan suppliers
+   * tetap utuh di Firestore dan masih dibaca Kasir (POS), Keuangan,
+   * Riwayat Pelanggan, Komisi Agen, dan Transaksi Susulan.
+   */
   getCustomers: async (): Promise<Customer[]> =>
     getCollection<Customer>("customers"),
-  saveCustomer: async (cust: Customer) =>
-    saveEntity<Customer>("customers", cust),
-  updateCustomer: async (cust: Customer) =>
-    saveEntity<Customer>("customers", cust),
-  deleteCustomer: async (id: string) =>
-    deleteDoc(doc(collectionRef("customers"), id)),
-  saveCustomersBulk: async (newCustomers: Customer[]) =>
-    saveEntityBulk<Customer>("customers", newCustomers),
 
   getSuppliers: async (): Promise<Supplier[]> =>
     getCollection<Supplier>("suppliers"),
-  saveSupplier: async (sup: Supplier) => saveEntity<Supplier>("suppliers", sup),
-  updateSupplier: async (sup: Supplier) =>
-    saveEntity<Supplier>("suppliers", sup),
-  deleteSupplier: async (id: string) =>
-    deleteDoc(doc(collectionRef("suppliers"), id)),
-  saveSuppliersBulk: async (newSuppliers: Supplier[]) =>
-    saveEntityBulk<Supplier>("suppliers", newSuppliers),
 
   /**
    * Riwayat transaksi pada rentang hari (inklusif kedua ujung).
@@ -544,6 +542,48 @@ export const FirestoreService = {
   },
   updateTransaction: async (transaction: Transaction) =>
     saveEntity<Transaction>("transactions", transaction),
+
+  /**
+   * Menambah pesanan pada transaksi yang sudah tersimpan (Add-on / Reopen).
+   *
+   * Dipisahkan dari updateTransaction dengan sengaja, karena
+   * updateTransaction HANYA menulis dokumen transaksinya. Reopen lewat
+   * layar Kasir dulu memakai itu, dan akibatnya barang tambahan tidak
+   * pernah mengurangi stok: struknya bertambah, barangnya keluar dari
+   * rak, angka di aplikasi tidak bergerak. Selisihnya baru muncul saat
+   * opname, bulan berikutnya, tanpa jejak apa pun soal sebabnya.
+   *
+   * `tambahan` adalah SELISIHNYA saja — bukan seluruh isi struk. Kalau
+   * yang dikirim seluruh item, barang pesanan pertama akan dikurangi dua
+   * kali. Pemanggilnya yang bertanggung jawab atas pembedaan itu.
+   *
+   * Dipakai batch.update (bukan set+merge) supaya penulisan GAGAL kalau
+   * produknya sudah dihapus, bukan membuat ulang dokumen produk yang
+   * isinya cuma field stock.
+   */
+  tambahPesananTransaksi: async (
+    transaction: Transaction,
+    tambahan: { id: string; qty: number }[],
+  ): Promise<Transaction> => {
+    const txRef = doc(collectionRef("transactions"), transaction.id);
+    const batch = writeBatch(db);
+
+    batch.set(txRef, cleanUndefined({ ...transaction, updatedAt: new Date().toISOString() }), { merge: true });
+
+    tambahan.forEach(({ id, qty }) => {
+      const jumlah = Number(qty) || 0;
+      if (!id || jumlah <= 0) return;
+      batch.update(doc(collectionRef("products"), id), { stock: increment(-jumlah) });
+    });
+
+    // Sama seperti addTransaction: jangan menunggu ack server, karena
+    // offline commit() tidak pernah resolve dan kasir menggantung.
+    await queueWrite(
+      batch.commit(),
+      `Tambahan pesanan ${transaction.invoiceNumber || transaction.id}`,
+    );
+    return transaction;
+  },
   deleteTransaction: async (id: string) => {
     const txRef = doc(collectionRef("transactions"), id);
     const txSnap = await getDoc(txRef);

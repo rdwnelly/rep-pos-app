@@ -10,7 +10,8 @@ import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { ArrowDownLeft, ArrowUpRight, Download, Plus, Printer, FileText, Filter, RotateCcw, X, Eye, ShoppingBag, Calendar, Clock, Search, ArrowUpDown, ArrowUp, ArrowDown, Trash2, FileSpreadsheet, Bluetooth, Receipt, UserCheck, Truck, DollarSign, PieChart, BookOpen, RefreshCw, Tag, Layers, CreditCard, ChevronDown, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { ConfirmationModal } from '../components/ui/ConfirmationModal';
 import { SortIcon } from '../components/SortIcon';
-import { pesanTolakanStok } from '../utils/pesanTolakanStok';
+import { pesanTolakanStok, pesanTolakanHapusTransaksi } from '../utils/pesanTolakanStok';
+import { TambahPesananModal } from '../components/TambahPesananModal';
 
 interface FinanceProps {
     currentUser: User | null;
@@ -128,6 +129,11 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
 
     // Detail Modal State
     const bluetooth = useBluetoothPrinter();
+
+    // Struk yang sedang ditambah pesanannya. Pop-up-nya dirender di akhir
+    // komponen; strukny sudah dipilih di sini, jadi tidak perlu halaman
+    // terpisah dan tidak perlu memilih struk lagi.
+    const [tambahPesananTx, setTambahPesananTx] = useState<Transaction | null>(null);
     const [detailTransaction, setDetailTransaction] = useState<Transaction | null>(null);
     const [detailPurchase, setDetailPurchase] = useState<Purchase | null>(null);
 
@@ -1332,10 +1338,16 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         if (!confirm('Yakin ingin menghapus transaksi ini? Stok barang akan otomatis dikembalikan ke inventaris toko dan catatan pendapatan/arus kas terkait akan disesuaikan.')) return;
         try {
             await StorageService.deleteTransaction(id);
+            // Modal detail bisa saja yang memicu penghapusan ini. Kalau
+            // tidak ditutup, isinya menunjuk dokumen yang sudah tidak ada.
+            setDetailTransaction((kini) => (kini?.id === id ? null : kini));
             alert("Transaksi berhasil dihapus. Stok barang dan pendapatan telah otomatis dikembalikan.");
         } catch (error) {
             console.error("Failed to delete transaction:", error);
-            alert("Gagal menghapus transaksi.");
+            alert(
+                pesanTolakanHapusTransaksi(error)
+                ?? "Gagal menghapus transaksi."
+            );
         }
     };
 
@@ -3986,39 +3998,26 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                 </div>
                             </div>
                             <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center">
-                                {(currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN) && (
-                                    <button
-                                        onClick={async () => {
-                                            if (confirm('PERINGATAN: Menghapus transaksi ini akan membatalkan semua perubahan stok, menghapus riwayat pembayaran, dan menghapus arus kas terkait. Tindakan ini tidak dapat dibatalkan. Lanjutkan?')) {
-                                                try {
-                                                    await StorageService.deleteTransaction(detailTransaction.id);
-                                                    setDetailTransaction(null);
-                                                    alert('Transaksi berhasil dihapus.');
-                                                } catch (e) {
-                                                    alert('Gagal menghapus transaksi.');
-                                                    console.error(e);
-                                                }
-                                            }
-                                        }}
-                                        className="text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors"
-                                        title="Hapus Transaksi (Admin Only)"
-                                    >
-                                        <Trash2 size={20} />
-                                    </button>
-                                )}
+                                {/* Tombol ini dulu hanya untuk OWNER/SUPERADMIN, padahal
+                                    tombol Hapus di daftar transaksi di belakangnya selalu
+                                    terlihat oleh semua peran. Jadi layar yang sama memberi
+                                    dua jawaban berbeda atas pertanyaan yang sama. Kini
+                                    keduanya sama, dan servernya pun mengizinkan. */}
+                                <button
+                                    onClick={() => handleDeleteTransaction(detailTransaction.id)}
+                                    className="text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors"
+                                    title="Hapus Transaksi"
+                                >
+                                    <Trash2 size={20} />
+                                </button>
                                 <div className="flex justify-end gap-2 ml-auto flex-wrap">
                                     {detailTransaction.type !== TransactionType.RETURN && (
                                         <button
-                                            onClick={() => {
-                                                if (confirm(`Buka kembali transaksi #${detailTransaction.invoiceNumber || detailTransaction.id.substring(0, 8)} untuk penambahan pesanan (Add-on Order / Reopen)?`)) {
-                                                    sessionStorage.setItem('pos_reopen_transaction', JSON.stringify(detailTransaction));
-                                                    window.location.href = '/pos';
-                                                }
-                                            }}
+                                            onClick={() => setTambahPesananTx(detailTransaction)}
                                             className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-100 flex items-center gap-2"
                                             title="Reopen transaksi untuk menambah pesanan barang baru"
                                         >
-                                            <RefreshCw size={16} /> Reopen / Tambah Pesanan
+                                            <RefreshCw size={16} /> Tambah Pesanan
                                         </button>
                                     )}
                                     {detailTransaction.type !== TransactionType.RETURN && (
@@ -4831,6 +4830,20 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                     document.body
                 )
             }
+
+            {/* Pop-up Tambah Pesanan. Ditutup oleh pop-up-nya sendiri
+              * SETELAH mencetak — kalau ditutup lebih awal, komponennya
+              * terlepas di tengah pencetakan Bluetooth. Modal detail di
+              * belakangnya ditutup begitu tersimpan, karena angkanya
+              * sudah basi. */}
+            {tambahPesananTx && currentUser && (
+                <TambahPesananModal
+                    transaksi={tambahPesananTx}
+                    currentUser={currentUser}
+                    onTersimpan={() => setDetailTransaction(null)}
+                    onTutup={() => setTambahPesananTx(null)}
+                />
+            )}
         </div >
     );
 };

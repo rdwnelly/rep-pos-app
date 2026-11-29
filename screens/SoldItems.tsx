@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
@@ -989,8 +990,14 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
             </div>
 
             {/* Sub-Report Modal for Category */}
-            {activeCategoryModal && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+            {/* Modal ini dirender lewat portal ke <body>. Div akar layar
+              * memakai `animate-fade-in`, yang berakhir pada sebuah nilai
+              * `transform` dengan fill-mode `forwards` — nilainya menetap dan
+              * menjadikan div itu containing block bagi anak `position:
+              * fixed`, sehingga `inset-0` mengacu ke kotak div, bukan ke
+              * layar, dan modalnya tidak terlihat. Lihat tailwind.config.js. */}
+            {activeCategoryModal && createPortal(
+                <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
                     <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]">
                         {/* Modal Header */}
                         <div className="p-4 sm:p-5 bg-slate-900 text-white flex justify-between items-center shrink-0">
@@ -1160,7 +1167,8 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

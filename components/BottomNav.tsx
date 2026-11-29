@@ -84,5 +84,17 @@ export const BottomNav: React.FC<{
  *   z-40        overlay gelap drawer menu — menutupi bilah navigasi,
  *               supaya saat menu terbuka tidak ada dua navigasi aktif
  *   z-50        panel drawer menu (sidebar)
- *   z-[60]+     keranjang layar penuh POS dan seluruh modal
+ *   z-[60]      keranjang layar penuh POS dan Transaksi Susulan
+ *   z-[9999]    modal sukses POS, panel keranjang
+ *   z-[99999]   kebanyakan modal: detail transaksi, pembelian, retur,
+ *               open bill, bank, kategori, konfirmasi
+ *   z-[999999]  Kalkulator HPP, Pendataan Pengunjung
+ *   z-[1000000] Tambah Pesanan — SATU-SATUNYA modal yang dibuka DARI
+ *               modal lain (Detail Transaksi), jadi harus berada di
+ *               lapisan paling atas. Sempat dipasang di z-[60] dan
+ *               tertimpa utuh oleh modal yang membukanya sendiri.
+ *
+ * Angka-angka besar di atas bukan rancangan, melainkan hasil tumpukan
+ * sejarah. Yang penting dijaga cuma urutannya, dan urutan itu diperiksa
+ * oleh tests/guard-modal-portal.ts.
  */

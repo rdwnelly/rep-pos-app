@@ -22,13 +22,36 @@ export default {
                 danger: '#9B2226', // Merah Pinang
             },
             keyframes: {
+                /*
+                 * PERHATIAN pada kedua animasi di bawah: keduanya berakhir
+                 * pada sebuah nilai `transform` (bukan `none`) dan memakai
+                 * fill-mode `forwards`, jadi transform-nya MENETAP setelah
+                 * animasinya selesai. Elemen yang punya transform menjadi
+                 * containing block bagi anak `position: fixed` di dalamnya.
+                 *
+                 * Praktisnya: `animate-fade-in` di div akar sebuah layar
+                 * membuat `fixed inset-0` di dalamnya mengacu ke kotak div
+                 * itu, bukan ke layar — modalnya lalu muncul di tempat yang
+                 * salah atau tidak terlihat sama sekali. Karena itu SEMUA
+                 * modal di aplikasi ini dirender lewat createPortal ke
+                 * <body>, bukan di tempatnya berada di pohon JSX.
+                 */
                 fadeIn: {
                     '0%': { opacity: '0', transform: 'translateY(10px)' },
                     '100%': { opacity: '1', transform: 'translateY(0)' },
+                },
+                // Dipakai panel modal (TransferHistory, ReturnHistory,
+                // TravelAgentCommission). Sebelumnya `animate-scale-up`
+                // dirujuk di tiga layar tapi tidak pernah didefinisikan di
+                // sini, jadi kelasnya tidak menghasilkan CSS apa pun.
+                scaleUp: {
+                    '0%': { opacity: '0', transform: 'scale(0.96)' },
+                    '100%': { opacity: '1', transform: 'scale(1)' },
                 }
             },
             animation: {
                 'fade-in': 'fadeIn 0.3s ease-out forwards',
+                'scale-up': 'scaleUp 0.2s ease-out forwards',
             }
         },
     },

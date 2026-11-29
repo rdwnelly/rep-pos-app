@@ -93,7 +93,7 @@ Aplikasi mendukung 5 level pengguna dengan akses berbeda:
 - **Terbatas**: Hanya bisa melihat menu Produk dan modul Pengecekan Stok.
 - **Tidak dapat** menambah, mengubah, atau menghapus data Produk (Hanya stok opname).
 - **Tidak dapat** melakukan transaksi penjualan (POS).
-- **Tidak dapat** melihat modul Keuangan, Kontak, atau Pengaturan.
+- **Tidak dapat** melihat modul Keuangan atau Pengaturan.
 - **Tidak dapat** melihat HPP.
 
 ### 3. Fitur Keamanan Tambahan
@@ -573,42 +573,31 @@ Fitur penghapusan pembelian yang aman:
 
 ---
 
-## Fitur Manajemen Customer & Supplier
+## Fitur Pelanggan & Supplier
 
-### 1. Database Pelanggan (Customers)
+> **Dihapus permanen:** layar **Daftar Kontak (Pelanggan & Supplier)** dan
+> **Riwayat Pembelian & Aktivitas Supplier** sudah tidak ada di aplikasi.
+>
+> Datanya tidak dihapus — koleksi `customers` dan `suppliers` tetap utuh
+> dan masih dibaca Kasir (POS), Keuangan, Riwayat Pelanggan, Komisi Agen,
+> dan Transaksi Susulan. Yang hilang adalah layar untuk menambah,
+> mengubah, dan menghapus kontak. Riwayat pembelian per supplier masih
+> bisa dilihat di **Keuangan → Riwayat Pembelian** dan utangnya di
+> **Keuangan → Utang Supplier**.
 
-**Kelola data pelanggan**
+### 1. Data Pelanggan (hanya dibaca)
 
-#### Informasi Customer
+Dipakai oleh layar lain, bukan dikelola sendiri:
 
-- **Nama**: Nama lengkap customer
-- **Nomor Telepon**: Kontak customer
-- **Alamat**: Alamat lengkap (opsional)
-- **Foto**: Upload foto customer (Base64)
-- **Default Price Type**: Set tier harga default
-  - Eceran
-  - Umum
-  - Grosir
-  - Promo
-
-#### Fitur
-
-- **Add Customer**: Tambah customer baru
-- **Edit Customer**: Update data customer
-- **Delete Customer**: Hapus customer
-- **Search**: Cari customer by nama/telepon
-- **Transaction History**: Lihat riwayat transaksi per customer
-- **Debt Summary**: Total piutang per customer
-- **Export & Print**: Ekspor daftar customer
-
-#### Auto-pricing di POS
-
-- Saat customer dipilih di POS, harga otomatis sesuai `defaultPriceType` mereka
-- Mis: Customer grosir otomatis dapat harga grosir
+- **Nama, Nomor Telepon, Alamat** — tampil di struk dan laporan
+- **Default Price Type** (Eceran / Umum / Grosir / Promo) — saat pelanggan
+  dipilih di POS, harga otomatis mengikuti tier ini
+- Pelanggan tanpa catatan tetap bisa dilayani: namanya cukup diketik
+  langsung di POS
 
 ### 2. Riwayat Pelanggan (Customer History)
 
-**Lihat semua transaksi per customer**
+**Lihat semua transaksi per pelanggan**
 
 #### Data yang Ditampilkan
 
@@ -628,48 +617,11 @@ Fitur penghapusan pembelian yang aman:
 - **Period Filter**: Filter by periode waktu
 - **Export**: Export history customer (Kolom 'Sisa' dipisah menjadi 'Piutang' dan 'Kembalian')
 
-### 3. Database Supplier
+### 3. Data Supplier (hanya dibaca)
 
-**Kelola data pemasok**
-
-#### Informasi Supplier
-
-- **Nama**: Nama supplier/pemasok
-- **Nomor Telepon**: Kontak supplier
-- **Alamat**: Alamat supplier (opsional)
-- **Foto**: Upload foto/logo supplier (Base64)
-
-#### Fitur
-
-- **Add Supplier**: Tambah supplier baru
-- **Edit Supplier**: Update data supplier
-- **Delete Supplier**: Hapus supplier
-- **Search**: Cari supplier by nama
-- **Purchase History**: Riwayat pembelian dari supplier
-- **Debt Summary**: Total utang ke supplier
-- **Export & Print**: Ekspor daftar supplier
-
-### 4. Riwayat Supplier (Supplier History)
-
-**Lihat semua pembelian dari supplier**
-
-#### Data yang Ditampilkan
-
-- Semua pembelian dari supplier
-- Total pembelian kumulatif
-- Total utang
-- Status pembayaran
-- Purchase details
-- Return history (jika ada)
-- Return notes (catatan retur) pada detail modal
-
-#### Fitur
-
-- **Purchase Details**: Detail pembelian
-- **Show Purchase Returns**: Lihat retur dalam detail
-- **Payment Tracking**: Track pembayaran utang
-- **Period Filter**: Filter by periode
-- **Export**: Export history supplier
+- **Nama, Nomor Telepon, Alamat** — dipilih saat mencatat pembelian stok
+  di **Keuangan → Catat Pembelian**
+- Supplier baru tidak bisa lagi ditambahkan dari dalam aplikasi
 
 ---
 

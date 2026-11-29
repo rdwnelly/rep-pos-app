@@ -57,7 +57,7 @@ Tidak ada backend yang memvalidasi, jadi [`firestore.rules`](./firestore.rules) 
 
 ## Layar
 
-`dashboard` · `pos` · `products` · `transactions` · `finance` · `people` · `customer_history` · `supplier_history` · `travel_commission` · `real_stock_check` · `sold_items` · `transfer_history` · `return_history` · `monthly_report` · `backdate_entry` · `berita-acara` · `barcode` · `settings` · `about`
+`dashboard` · `pos` · `products` · `transactions` · `finance` · `customer_history` · `travel_commission` · `real_stock_check` · `sold_items` · `transfer_history` · `return_history` · `monthly_report` · `backdate_entry` · `berita-acara` · `barcode` · `settings` · `about`
 
 Semua dipilih dan dirender oleh [`app/(protected)/layout.tsx`](./app/%28protected%29/layout.tsx). Hanya POS yang diimpor statis; sisanya `next/dynamic` agar membuka `/pos` tidak ikut mengunduh Finance, Laporan Bulanan, jsPDF, dan Recharts.
 

@@ -1,6 +1,6 @@
 import {
-  LayoutDashboard, ShoppingCart, Package, Receipt, Settings, Users,
-  Barcode, ShoppingBag, UserCheck, Truck, ArrowRightLeft, Undo2, ClipboardCheck,
+  LayoutDashboard, ShoppingCart, Package, Receipt, Settings,
+  Barcode, ShoppingBag, UserCheck, ArrowRightLeft, Undo2, ClipboardCheck,
   Info, FileText, UsersRound, Building2, BadgePercent, FileClock,
   type LucideIcon,
 } from 'lucide-react';
@@ -29,12 +29,10 @@ const SEMUA: NavItem[] = [
   { id: 'berita-acara', label: 'Berita Acara', short: 'Setoran', icon: FileText },
   { id: 'products', label: 'Produk', short: 'Produk', icon: Package },
   { id: 'transactions', label: 'Riwayat & Utang', short: 'Riwayat', icon: Receipt },
-  { id: 'people', label: 'Kontak', short: 'Kontak', icon: Users },
   { id: 'monthly_report', label: 'Laporan Bulanan', short: 'Laporan', icon: Building2 },
   { id: 'travel_commission', label: 'Komisi Agen', short: 'Komisi', icon: BadgePercent },
   { id: 'visitor_data', label: 'Data Pengunjung', short: 'Tamu', icon: UsersRound },
   { id: 'customer_history', label: 'Riwayat Pelanggan', short: 'Pelanggan', icon: UserCheck },
-  { id: 'supplier_history', label: 'Riwayat Supplier', short: 'Supplier', icon: Truck },
   { id: 'real_stock_check', label: 'Pengecekan Stok', short: 'Cek Stok', icon: ClipboardCheck },
   { id: 'sold_items', label: 'Barang Terjual', short: 'Terjual', icon: ShoppingBag },
 ];

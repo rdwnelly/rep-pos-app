@@ -106,6 +106,33 @@ export interface Supplier {
  */
 export const BATAS_STOK_MAKSIMAL = 100;
 
+/**
+ * Batas BON (piutang pelanggan).
+ *
+ * Dua angka, dua perlakuan berbeda:
+ *
+ *   - BATAS_PERINGATAN_BON — dilewati: kasir diberi peringatan dan
+ *     boleh melanjutkan. Gunanya memberi tahu lebih awal, sebelum
+ *     utangnya menumpuk sampai tidak bisa ditambah lagi.
+ *
+ *   - BATAS_TOLAK_BON — dilewati: BON DITOLAK. Pelanggan harus
+ *     melunasi BON yang ada lebih dulu.
+ *
+ * Yang dibandingkan adalah TOTAL sisa utang pelanggan setelah
+ * transaksi ini, bukan nilai transaksinya sendiri. Satu BON 300 ribu
+ * terdengar kecil, tapi kalau pelanggannya sudah menunggak 900 ribu,
+ * yang ditanggung toko adalah 1,2 juta. Itulah angka yang dibatasi.
+ *
+ * BATAS_TOLAK_BON juga ditegakkan di firestore.rules, tapi hanya untuk
+ * NILAI SATU TRANSAKSI — aturan Firestore tidak bisa menjumlahkan
+ * dokumen, jadi batas akumulasi per pelanggan hanya bisa dijaga di
+ * layar. Kalau angka ini diubah, ubah juga bonTidakLebihBatas() di
+ * firestore.rules; penjaga di tests/no-localstorage-role.ts akan gagal
+ * kalau keduanya melenceng.
+ */
+export const BATAS_PERINGATAN_BON = 500_000;
+export const BATAS_TOLAK_BON = 1_000_000;
+
 export interface Product {
   id: string;
   name: string;

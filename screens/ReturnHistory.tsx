@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT } from '../utils/printHelpers';
 import { ApiService } from '../services/api';
 import { Transaction, Purchase, User, TransactionType, PurchaseType } from '../types';
@@ -473,9 +474,14 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                 </div>
             </div>
 
-            {/* Detail Return Modal */}
-            {selectedReturnItem && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
+            {/* Detail retur — lewat portal ke <body>, sebab yang sama
+              * seperti nota di Riwayat Transfer: div akar layar ini
+              * memakai `animate-fade-in`, yang meninggalkan `transform`
+              * menetap dan menjadikannya containing block bagi anak
+              * `position: fixed`. Tanpa portal, modalnya tidak terlihat.
+              * Lihat catatan di tailwind.config.js. */}
+            {selectedReturnItem && createPortal(
+                <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
                     <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden animate-scale-up">
                         <div className="p-4 bg-slate-900 text-white flex justify-between items-center">
                             <div className="flex items-center gap-2">
@@ -550,7 +556,8 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );
