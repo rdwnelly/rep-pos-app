@@ -6,7 +6,7 @@ import { StorageService } from '../services/storage';
 import { syncBeritaAcaraExpensesToCashFlow } from '../services/beritaAcaraExpenseSync';
 import { resolveBeritaAcaraExpenseAmount, findSuspectedDuplicateOpex } from '../services/beritaAcaraExpensePlan';
 import type { BeritaAcaraExpenseRow } from '../services/beritaAcaraExpensePlan';
-import { formatIDR, formatDate, formatDateDateOnly, exportToCSV, exportToExcel, generateId, toMySQLDate, dayWindow } from '../utils';
+import { formatIDR, formatDate, formatDateDateOnly, exportToCSV, exportToExcel, generateId, toMySQLDate, dayWindow, parseWaktuToko, hariToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, tambahHari, toCanonicalDay } from '../utils';
 import {
     Calculator, Calendar, Tag, TrendingDown, TrendingUp, PiggyBank, Printer,
     FileSpreadsheet, Download, ChevronLeft, ChevronRight, DollarSign,
@@ -57,15 +57,14 @@ const BASE_SALES_CATEGORIES = [
 /** Rujukan tetap agar dependensi useMemo tidak berubah tiap render. */
 const NO_PRODUCTS: Product[] = [];
 
-// Robust Date Parsing for any format (MySQL 'YYYY-MM-DD HH:mm:ss' or ISO 8601)
+// Urai tanggal apa pun sebagai WAKTU TOKO (WIT). Kontraknya tetap: tidak
+// pernah mengembalikan Date tidak valid — masukan rusak menjadi epoch 0.
+// Dulu `new Date(str.replace(' ', 'T'))`, yang membaca string tanpa zona
+// sebagai jam perangkat.
 const parseSafeDate = (d: any): Date => {
     if (!d) return new Date(0);
-    if (d instanceof Date) return d;
-    const str = typeof d === 'string' ? d.replace(' ', 'T') : String(d);
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed;
-    const fallback = new Date(d);
-    return isNaN(fallback.getTime()) ? new Date(0) : fallback;
+    const parsed = parseWaktuToko(d);
+    return isNaN(parsed.getTime()) ? new Date(0) : parsed;
 };
 
 
@@ -123,6 +122,17 @@ export const MonthlyReport: React.FC = () => {
      * Memperbaikinya butuh perubahan struktur (mis. pelunasan disimpan
      * sebagai koleksi sendiri), bukan sekadar mengganti pemanggilan.
      *
+     * Satu jalan pintas yang PERNAH diusulkan dan ternyata tidak cukup:
+     * "pelunasan bulan ini bisa dicari lewat arus kas ber-referenceId,
+     * yang bisa dibatasi tanggal." Itu hanya benar untuk pelunasan lewat
+     * layar Keuangan. Pembayaran di pop-up Tambah Pesanan
+     * (components/TambahPesananModal.tsx) dicatat HANYA di paymentHistory
+     * transaksinya — tidak ada baris arus kas. Laporan yang dibatasi
+     * tanggal akan kehilangan pembayaran itu bila transaksinya lebih tua
+     * dari periodenya. Layar riwayat lain sudah dibatasi rentang (lihat
+     * getDataRentang); layar ini sengaja tidak, dan biayanya kecil karena
+     * ia dibuka beberapa kali sebulan, bukan belasan kali sehari.
+     *
      * `stockAdjustments` berbeda: nilainya hanya dipakai lewat
      * filteredStockAdjustments, jadi aman dibatasi pada periode.
      */
@@ -162,9 +172,12 @@ export const MonthlyReport: React.FC = () => {
     const [periodMode, setPeriodMode] = useState<'tutup_buku' | 'calendar'>('tutup_buku');
 
     // Month & Year State (Tutup Buku cutoff 18: date 18+ belongs to next month's closing period)
-    const today = new Date();
-    const defaultInitialMonth = today.getDate() >= 18 ? (today.getMonth() + 1) % 12 : today.getMonth();
-    const defaultInitialYear = (today.getDate() >= 18 && today.getMonth() === 11) ? today.getFullYear() + 1 : today.getFullYear();
+    // Tanggal hari ini menurut WIT. Batas tanggal 18 menentukan periode
+    // tutup buku, jadi pada malam tanggal 17→18 jam perangkat yang
+    // berbeda zona akan membuka laporan di periode yang salah.
+    const kini = bagianWaktuToko();
+    const defaultInitialMonth = kini.tanggal >= 18 ? (kini.bulan + 1) % 12 : kini.bulan;
+    const defaultInitialYear = (kini.tanggal >= 18 && kini.bulan === 11) ? kini.tahun + 1 : kini.tahun;
     const [selectedMonth, setSelectedMonth] = useState(defaultInitialMonth); // 0-11
     const [selectedYear, setSelectedYear] = useState(defaultInitialYear);
 
@@ -238,14 +251,14 @@ export const MonthlyReport: React.FC = () => {
 
     // Generate available years for dropdown
     const years = useMemo(() => {
-        const y = new Set<number>([today.getFullYear()]);
+        const y = new Set<number>([kini.tahun]);
         transactions.forEach(t => {
-            const dt = parseSafeDate(t.date);
-            if (!isNaN(dt.getFullYear())) y.add(dt.getFullYear());
+            const tahun = bagianWaktuToko(parseSafeDate(t.date)).tahun;
+            if (!isNaN(tahun)) y.add(tahun);
         });
         cashFlows.forEach(c => {
-            const dt = parseSafeDate(c.date);
-            if (!isNaN(dt.getFullYear())) y.add(dt.getFullYear());
+            const tahun = bagianWaktuToko(parseSafeDate(c.date)).tahun;
+            if (!isNaN(tahun)) y.add(tahun);
         });
         return Array.from(y).sort((a, b) => b - a);
     }, [transactions, cashFlows]);
@@ -276,8 +289,10 @@ export const MonthlyReport: React.FC = () => {
             const prevMonth = selectedMonth === 0 ? 11 : selectedMonth - 1;
             const prevYear = selectedMonth === 0 ? selectedYear - 1 : selectedYear;
 
-            const start = new Date(prevYear, prevMonth, 18, 0, 0, 0, 0);
-            const end = new Date(selectedYear, selectedMonth, 17, 23, 59, 59, 999);
+            // 18 pukul 00:00 WIT s/d 17 pukul 23:59:59.999 WIT — di perangkat
+            // mana pun. Dulu new Date(thn, bln, tgl) memakai jam perangkat.
+            const start = waktuToko(prevYear, prevMonth, 18);
+            const end = waktuToko(selectedYear, selectedMonth, 17, 23, 59, 59, 999);
 
             const label = `18 ${months[prevMonth]} ${prevYear} s/d 17 ${months[selectedMonth]} ${selectedYear}`;
             const shortLabel = `18/${String(prevMonth + 1).padStart(2, '0')}/${prevYear} - 17/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}`;
@@ -296,9 +311,9 @@ export const MonthlyReport: React.FC = () => {
             };
         } else {
             // Calendar: 1 s/d Akhir Bulan berjalan
-            const start = new Date(selectedYear, selectedMonth, 1, 0, 0, 0, 0);
-            const lastDay = new Date(selectedYear, selectedMonth + 1, 0).getDate();
-            const end = new Date(selectedYear, selectedMonth, lastDay, 23, 59, 59, 999);
+            const start = waktuToko(selectedYear, selectedMonth, 1);
+            const lastDay = bagianWaktuToko(waktuToko(selectedYear, selectedMonth + 1, 0)).tanggal;
+            const end = waktuToko(selectedYear, selectedMonth, lastDay, 23, 59, 59, 999);
 
             const label = `1 ${months[selectedMonth]} ${selectedYear} s/d ${lastDay} ${months[selectedMonth]} ${selectedYear}`;
             const shortLabel = `01/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear} - ${lastDay}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}`;
@@ -322,11 +337,7 @@ export const MonthlyReport: React.FC = () => {
     // sisi: penyaring di bawah memakai hasil parse tanggal, yang bisa
     // bergeser sehari untuk nilai berstempel UTC.
     const jendelaPenyesuaian = useMemo(() => {
-        const ke = (ms: number) => {
-            const d = new Date(ms);
-            const p = (n: number) => String(n).padStart(2, '0');
-            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-        };
+        const ke = (ms: number) => hariToko(ms);
         return {
             dari: dayWindow(ke(periodRange.startTime)).dari,
             sampai: dayWindow(ke(periodRange.endTime)).sampai,
@@ -1011,10 +1022,13 @@ export const MonthlyReport: React.FC = () => {
             netProfit: number;
         }>();
 
-        const curr = new Date(periodRange.start);
+        // Satu baris per hari toko. Dulu kuncinya toISOString() — hari UTC —
+        // padahal transaksinya dikelompokkan per hari WIT, sehingga setiap
+        // hari dalam laporan memakai kunci hari sebelumnya.
+        let curr = new Date(periodRange.start);
         while (curr <= periodRange.end) {
-            const dateStr = curr.toISOString().split('T')[0];
-            const dayName = curr.toLocaleDateString('id-ID', { weekday: 'long' });
+            const dateStr = hariToko(curr);
+            const dayName = curr.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long' });
             daysMap.set(dateStr, {
                 dateStr,
                 dayName,
@@ -1026,11 +1040,11 @@ export const MonthlyReport: React.FC = () => {
                 expenses: 0,
                 netProfit: 0
             });
-            curr.setDate(curr.getDate() + 1);
+            curr = tambahHari(curr, 1);
         }
 
         filteredTransactions.forEach(t => {
-            const dStr = parseSafeDate(t.date).toISOString().split('T')[0];
+            const dStr = hariToko(parseSafeDate(t.date));
             if (daysMap.has(dStr)) {
                 const day = daysMap.get(dStr)!;
                 if (t.type === TransactionType.RETURN) {
@@ -1053,7 +1067,7 @@ export const MonthlyReport: React.FC = () => {
         });
 
         filteredCashFlows.forEach(c => {
-            const dStr = parseSafeDate(c.date).toISOString().split('T')[0];
+            const dStr = hariToko(parseSafeDate(c.date));
             if (daysMap.has(dStr) && c.type === CashFlowType.OUT && (!c.referenceId || c.category === 'Operasional' || c.category === 'Beban Gaji')) {
                 const day = daysMap.get(dStr)!;
                 day.expenses += c.amount;
@@ -1109,19 +1123,11 @@ export const MonthlyReport: React.FC = () => {
 
     // Helper to get default date for form within currently viewed periodRange
     const getPeriodDefaultDate = (range: typeof periodRange) => {
-        const now = new Date();
-        const nowTime = now.getTime();
+        const nowTime = Date.now();
         if (nowTime >= range.startTime && nowTime <= range.endTime) {
-            const y = now.getFullYear();
-            const m = String(now.getMonth() + 1).padStart(2, '0');
-            const d = String(now.getDate()).padStart(2, '0');
-            return `${y}-${m}-${d}`;
+            return toCanonicalDay();
         }
-        const d = range.end;
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${y}-${m}-${day}`;
+        return hariToko(range.end);
     };
 
     const handleOpenExpenseModal = () => {
@@ -1224,13 +1230,14 @@ export const MonthlyReport: React.FC = () => {
 
             if (!isInCurrentPeriod) {
                 if (periodMode === 'tutup_buku') {
-                    const targetMonth = expParsed.getDate() >= 18 ? (expParsed.getMonth() + 1) % 12 : expParsed.getMonth();
-                    const targetYear = (expParsed.getDate() >= 18 && expParsed.getMonth() === 11) ? expParsed.getFullYear() + 1 : expParsed.getFullYear();
+                    const b = bagianWaktuToko(expParsed);
+                    const targetMonth = b.tanggal >= 18 ? (b.bulan + 1) % 12 : b.bulan;
+                    const targetYear = (b.tanggal >= 18 && b.bulan === 11) ? b.tahun + 1 : b.tahun;
                     setSelectedMonth(targetMonth);
                     setSelectedYear(targetYear);
                 } else {
-                    setSelectedMonth(expParsed.getMonth());
-                    setSelectedYear(expParsed.getFullYear());
+                    setSelectedMonth(bagianWaktuToko(expParsed).bulan);
+                    setSelectedYear(bagianWaktuToko(expParsed).tahun);
                 }
             }
 
@@ -1344,7 +1351,7 @@ export const MonthlyReport: React.FC = () => {
                 skipped,
                 failed,
                 totalAmount,
-                at: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+                at: new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' }),
                 error: null,
             });
 
@@ -1378,7 +1385,7 @@ export const MonthlyReport: React.FC = () => {
                 skipped: 0,
                 failed: 0,
                 totalAmount: prev?.totalAmount ?? 0,
-                at: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+                at: new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' }),
                 error: String(err?.message || err),
             }));
             if (!silent) {
@@ -1510,7 +1517,7 @@ export const MonthlyReport: React.FC = () => {
             { 'A': closingTitle, 'B': '', 'C': '', 'D': '' },
             { 'A': `Periode: ${periodRange.label}`, 'B': '', 'C': '', 'D': '' },
             { 'A': `Kasir / Admin: ${cashierDisplayName}`, 'B': '', 'C': '', 'D': '' },
-            { 'A': `Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')}`, 'B': '', 'C': '', 'D': '' },
+            { 'A': `Tanggal Cetak: ${new Date().toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}`, 'B': '', 'C': '', 'D': '' },
             { 'A': '', 'B': '', 'C': '', 'D': '' },
             { 'A': 'I. REKAPITULASI PENDAPATAN PENJUALAN', 'B': 'TUNAI (Rp)', 'C': 'NON-TUNAI/QR (Rp)', 'D': 'TOTAL (Rp)' },
             ...categoryRows.map(r => ({
@@ -1633,7 +1640,7 @@ export const MonthlyReport: React.FC = () => {
 💵 *SETORAN TUNAI BERSIH (NETTO): ${formatIDR(physicalCashSettlement.nettoCash)}*
 
 _Laporan resmi dibuat oleh: ${cashierDisplayName}_
-_Tanggal cetak: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}_
+_Tanggal cetak: ${new Date().toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, dateStyle: 'full' })}_
 _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
 
             const encoded = encodeURIComponent(message);
@@ -2141,7 +2148,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                             <span className="w-24 text-slate-600 shrink-0">Tanggal Cetak</span>
                                             <span className="mr-2">:</span>
                                             <span className="font-medium text-slate-800">
-                                                {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+                                                {new Date().toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' })}
                                             </span>
                                         </div>
                                     </div>
@@ -2940,7 +2947,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                 return list.map((dt, idx) => (
                                                     <tr key={dt.id} className="hover:bg-slate-50/80 transition-colors">
                                                         <td className="p-3 text-center font-mono font-bold text-slate-400">{idx + 1}</td>
-                                                        <td className="p-3 font-mono text-slate-600">{new Date(dt.date).toLocaleDateString('id-ID')}</td>
+                                                        <td className="p-3 font-mono text-slate-600">{parseWaktuToko(dt.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                                                         <td className="p-3 font-mono font-extrabold text-slate-900">{dt.invoiceNumber}</td>
                                                         <td className="p-3">
                                                             <div className="font-extrabold text-slate-900">{dt.customerName}</div>
@@ -3003,7 +3010,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                     .map((r, idx) => (
                                                         <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
                                                             <td className="p-3 text-center font-mono font-bold text-slate-400">{idx + 1}</td>
-                                                            <td className="p-3 font-mono text-slate-600">{new Date(r.date).toLocaleString('id-ID')}</td>
+                                                            <td className="p-3 font-mono text-slate-600">{parseWaktuToko(r.date).toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                                                             <td className="p-3 font-mono font-extrabold text-slate-900">{r.invoiceNumber}</td>
                                                             <td className="p-3 font-bold text-slate-900">{r.customerName}</td>
                                                             <td className="p-3 text-center font-mono font-bold text-slate-700">
@@ -3219,7 +3226,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                             expenseBreakdown.periodExpenseList.map((exp, idx) => (
                                                 <tr key={exp.id} className="hover:bg-slate-50/80 transition-colors">
                                                     <td className="p-3 text-center font-mono font-bold text-slate-400">{idx + 1}</td>
-                                                    <td className="p-3 font-mono text-slate-600">{new Date(exp.date).toLocaleDateString('id-ID')}</td>
+                                                    <td className="p-3 font-mono text-slate-600">{parseWaktuToko(exp.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                                                     <td className="p-3">
                                                         <span className="bg-rose-50 text-rose-800 text-[10px] font-bold px-2 py-0.5 rounded border border-rose-200">
                                                             {exp.category}
@@ -3617,7 +3624,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     {categoryDetailsModal.items.map((item, idx) => (
                                         <tr key={item.id} className="hover:bg-slate-50">
                                             <td className="p-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
-                                            <td className="p-2.5 font-mono text-slate-600">{new Date(item.date).toLocaleDateString('id-ID')}</td>
+                                            <td className="p-2.5 font-mono text-slate-600">{parseWaktuToko(item.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                                             <td className="p-2.5 text-slate-800">{item.description}</td>
                                             <td className="p-2.5 text-center">
                                                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${item.paymentMethod === PaymentMethod.CASH ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'}`}>

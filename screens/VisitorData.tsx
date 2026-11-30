@@ -8,8 +8,8 @@ import {
 } from 'lucide-react';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
-import { User, VisitorLog, VisitorOrigin, VisitorSegment, VisitorServiceType, VISITOR_SERVICE_LABEL, VisitorBookingChannel, VISITOR_CHANNEL_LABEL, Transaction, Category } from '../types';
-import { exportToCSV, exportToExcel, formatIDR, formatNumber } from '../utils';
+import { User, VisitorLog, VisitorOrigin, VisitorSegment, adalahLayananKunjungan, labelLayanan, VisitorBookingChannel, VISITOR_CHANNEL_LABEL, Transaction, Category } from '../types';
+import { exportToCSV, exportToExcel, formatIDR, formatNumber, hariToko, bagianWaktuToko, waktuToko } from '../utils';
 import {
   estimateVisitorsFromTransactions,
   estimateToVisitorLog,
@@ -36,8 +36,8 @@ const NO_LOGS: VisitorLog[] = [];
 const NO_TRANSACTIONS: Transaction[] = [];
 const NO_CATEGORIES: Category[] = [];
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const asDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// Hari toko (WIT). Dulu disusun dari getFullYear()/getDate() — jam perangkat.
+const asDay = (d: Date) => hariToko(d);
 
 interface Props {
   currentUser?: User;
@@ -52,7 +52,8 @@ interface Props {
  */
 export const VisitorData: React.FC<Props> = ({ currentUser }) => {
   const today = new Date();
-  const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+  const { tahun, bulan } = bagianWaktuToko(today);
+  const firstOfMonth = waktuToko(tahun, bulan, 1);
 
   const [startDate, setStartDate] = useState(asDay(firstOfMonth));
   const [endDate, setEndDate] = useState(asDay(today));
@@ -86,6 +87,8 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
 
   const [sedangMenyimpan, setSedangMenyimpan] = useState(false);
   const [hasilSimpan, setHasilSimpan] = useState<string | null>(null);
+  // Pesan hasil dulu selalu hijau, termasuk ketika sebagian hari gagal.
+  const [hasilGagal, setHasilGagal] = useState(false);
 
   /**
    * Estimasi dihitung dari SELURUH log periode ini, bukan dari `filtered`:
@@ -102,14 +105,25 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
   );
 
   /**
-   * Seluruh hari yang masih menyisakan pengunjung untuk dicatat.
+   * Hari yang baris estimasinya perlu DITULIS: belum ada, atau angkanya
+   * sudah berubah (ada tiket baru, retur, atau catatan petugas baru).
    *
-   * estimateVisitorsFromTransactions sudah mengurangkan pengunjung yang
-   * dicatat petugas, dan membuang hari yang sisanya nol — jadi tidak
-   * ada lagi hari yang dilewati begitu saja, dan tidak ada tamu yang
-   * terhitung dua kali.
+   * Dulu seluruh hari estimasi ditawarkan terus, termasuk yang sudah
+   * disimpan — panelnya tidak pernah kosong, dan petugas menekan
+   * Lengkapi berulang kali untuk hari yang sama.
    */
-  const estimasiBaru = estimasi;
+  const estimasiBaru = useMemo(() => estimasi.filter(e => e.perluDisimpan), [estimasi]);
+
+  /**
+   * Pengunjung dari tiket yang BELUM terwakili baris tersimpan — angka
+   * "belum dicatat" di bawah Total. Bisa negatif sementara bila tiket
+   * diretur setelah estimasinya disimpan; yang ditampilkan hanya bila
+   * positif.
+   */
+  const selisihBelumDicatat = useMemo(
+    () => estimasi.reduce((a, e) => a + (e.paxTotal - e.paxTersimpan), 0),
+    [estimasi],
+  );
 
   const totalEstimasiBaru = useMemo(
     () => estimasiBaru.reduce(
@@ -152,9 +166,12 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
       return;
     }
 
+    const diperbarui = estimasiBaru.filter(e => e.paxTersimpan > 0).length;
     const setuju = confirm(
       `Simpan ${estimasiBaru.length} hari (${formatNumber(totalEstimasiBaru.pax)} pengunjung) ` +
-      `sebagai Data Pengunjung?\n\n` +
+      `sebagai Data Pengunjung?` +
+      (diperbarui > 0 ? ` ${diperbarui} di antaranya memperbarui estimasi yang sudah ada.` : '') +
+      `\n\n` +
       `Baris ini masuk sebagai data resmi di layar ini dan ikut terhitung pada ` +
       `laporan kunjungan. Asal daerahnya diisi "BELUM DIDATA" dan segmennya "Umum", ` +
       `karena data transaksi tidak memuat asal maupun segmentasi pengunjung.\n\n` +
@@ -166,48 +183,64 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
     setHasilSimpan(null);
     try {
       let tersimpan = 0;
-      let gagal = 0;
+      let dihapus = 0;
+      const gagal: string[] = [];
       for (const e of estimasiBaru) {
         try {
-          await StorageService.saveVisitorLog(
-            estimateToVisitorLog(e, {
-              id: uid,
-              name: currentUser?.name || currentUser?.username || 'Petugas',
-            }),
-          );
-          tersimpan += 1;
-        } catch (err) {
-          gagal += 1;
+          if (e.paxTotal > 0) {
+            await StorageService.saveVisitorLog(
+              estimateToVisitorLog(e, {
+                id: uid,
+                name: currentUser?.name || currentUser?.username || 'Petugas',
+              }),
+            );
+            tersimpan += 1;
+          } else {
+            // Baris basi: seluruh tiketnya kini terwakili catatan petugas
+            // atau sudah diretur. Ditulis 0 akan ditolak aturan Firestore
+            // (pengunjung minimal 1), jadi barisnya dihapus.
+            await StorageService.deleteVisitorLog(`est_${e.day}`);
+            dihapus += 1;
+          }
+        } catch (err: any) {
           console.error('Gagal menyimpan estimasi', e.day, err);
+          const ditolak = err?.code === 'permission-denied'
+            || /insufficient permissions/i.test(String(err?.message ?? ''));
+          gagal.push(`${e.day}: ${ditolak
+            ? 'ditolak server — estimasi hari ini dibuat petugas lain'
+            : (err?.message || 'galat tidak dikenal')}`);
         }
       }
       setHasilSimpan(
-        `${tersimpan} hari tersimpan sebagai Data Pengunjung` +
-        (gagal > 0 ? ` — ${gagal} hari GAGAL, periksa console.` : '.'),
+        [
+          tersimpan > 0 ? `${tersimpan} hari tersimpan sebagai Data Pengunjung` : '',
+          dihapus > 0 ? `${dihapus} estimasi lama yang sudah tidak berlaku dihapus` : '',
+          gagal.length > 0 ? `${gagal.length} hari GAGAL — ${gagal.join('; ')}` : '',
+        ].filter(Boolean).join('. ') + '.',
       );
+      setHasilGagal(gagal.length > 0);
     } finally {
       setSedangMenyimpan(false);
     }
   };
 
   /**
-   * Hanya log yang layanan kunjungannya mencakup TIKET_MASUK.
+   * Hanya log yang memuat Tiket Masuk atau Tarif Masuk.
    *
-   * Tiket masuk adalah satu-satunya indikator bahwa seseorang benar-
-   * benar datang berkunjung. Layanan lain (kostum, homestay, paket
-   * tour) BUKAN penanda kunjungan — kostum adalah layanan tambahan
-   * bagi tamu yang sudah masuk, homestay menghitung malam/kamar, dan
-   * satu paket tour bisa untuk puluhan peserta.
+   * Keduanya diinput sesuai jumlah orang, sehingga satu-satunya penanda
+   * bahwa seseorang benar-benar datang. Paket tour, sewa kostum, dan
+   * homestay sudah dihapus dari pendataan kunjungan (lihat
+   * VisitorServiceType di types.ts).
    *
    * Dengan penyaringan ini, ringkasan, bagan, tabel, dan ekspor
-   * semuanya menunjukkan angka dari penjualan tiket masuk saja.
+   * semuanya menunjukkan angka dari Tiket Masuk dan Tarif Masuk saja.
    */
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return logs.filter(l => {
-      // Syarat utama: harus ada layanan TIKET_MASUK
+      // Syarat utama: harus ada Tiket Masuk atau Tarif Masuk
       const hasTicket = Array.isArray(l.serviceTypes)
-        && l.serviceTypes.includes(VisitorServiceType.TIKET_MASUK);
+        && l.serviceTypes.some(adalahLayananKunjungan);
       if (!hasTicket) return false;
 
       if (originFilter !== 'ALL' && l.originType !== originFilter) return false;
@@ -221,6 +254,62 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
       );
     });
   }, [logs, originFilter, segmentFilter, channelFilter, search]);
+
+  /**
+   * Catatan yang TIDAK dihitung karena tidak memuat Tiket Masuk maupun
+   * Tarif Masuk — termasuk catatan lama Paket Tour / Sewa Kostum.
+   *
+   * Laporan ini sengaja berdasarkan penjualan Tiket Masuk (lihat
+   * `filtered`), dan keputusan itu tidak diubah di sini. Yang diubah:
+   * catatan seperti ini dulu lenyap tanpa jejak. Form pengunjung di
+   * kasir muncul untuk layanan kunjungan APA PUN — paket tour, homestay —
+   * dan pencatatan manual memang dibuat untuk tamu homestay; petugas
+   * mengisinya, menyimpannya, lalu tidak menemukannya di mana pun.
+   * Sekarang jumlahnya diberitahukan dan barisnya bisa dilihat dan
+   * dihapus, walau tetap tidak masuk hitungan.
+   */
+  const tanpaTiket = useMemo(
+    () => logs.filter(l => !(Array.isArray(l.serviceTypes)
+      && l.serviceTypes.some(adalahLayananKunjungan))),
+    [logs],
+  );
+  const [tampilTanpaTiket, setTampilTanpaTiket] = useState(false);
+  const [menghapusTanpaTiket, setMenghapusTanpaTiket] = useState(false);
+
+  /**
+   * Hapus seluruh catatan yang tidak dihitung pada RENTANG yang sedang
+   * tampil — terutama catatan lama Paket Tour / Edukasi dan Sewa Kostum,
+   * yang jenis layanannya sudah dihapus. Hanya catatan tanpa Tiket Masuk
+   * maupun Tarif Masuk: catatan bertiket yang KEBETULAN juga memuat
+   * paket atau kostum tetap utuh dan tetap terhitung lewat tiketnya.
+   */
+  const handleHapusTanpaTiket = async () => {
+    if (tanpaTiket.length === 0) return;
+    const pax = tanpaTiket.reduce((a, l) => a + (l.paxTotal || 0), 0);
+    const setuju = confirm(
+      `Hapus ${tanpaTiket.length} catatan (${pax} orang) tanpa Tiket Masuk / Tarif Masuk ` +
+      `pada ${startDate} s/d ${endDate}?\n\n` +
+      `Catatan ini tidak dihitung di laporan. Penghapusan tidak bisa dibatalkan.`,
+    );
+    if (!setuju) return;
+    setMenghapusTanpaTiket(true);
+    let gagal = 0;
+    for (const l of tanpaTiket) {
+      try {
+        await StorageService.deleteVisitorLog(l.id);
+      } catch (err) {
+        gagal += 1;
+        console.error('Gagal menghapus catatan', l.id, err);
+      }
+    }
+    setMenghapusTanpaTiket(false);
+    setTampilTanpaTiket(false);
+    setHasilGagal(gagal > 0);
+    setHasilSimpan(
+      `${tanpaTiket.length - gagal} catatan tanpa Tiket Masuk / Tarif Masuk dihapus` +
+      (gagal > 0 ? ` — ${gagal} GAGAL dihapus.` : '.'),
+    );
+  };
 
   const ringkasan = useMemo(() => {
     let kunjungan = 0, pax = 0, wisnus = 0, wisman = 0, dewasa = 0, anak = 0, pendapatan = 0;
@@ -252,9 +341,10 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
   const perLayanan = useMemo(() => {
     const map = new Map<string, { pax: number; kunjungan: number }>();
     filtered.forEach(l => {
-      const jenis = (l.serviceTypes && l.serviceTypes.length > 0)
-        ? l.serviceTypes
-        : [VisitorServiceType.LAINNYA];
+      // Hanya Tiket Masuk dan Tarif Masuk. Catatan lama yang juga memuat
+      // Paket Tour atau Sewa Kostum tetap dihitung lewat tiketnya, tapi
+      // jenis yang sudah dihapus itu tidak lagi muncul sebagai baris.
+      const jenis = (l.serviceTypes || []).filter(adalahLayananKunjungan);
       // Satu kunjungan bisa memakai beberapa layanan, sehingga ikut
       // terhitung pada masing-masing. Totalnya memang bisa melebihi
       // jumlah pengunjung, dan itu disebutkan pada keterangan kartu.
@@ -333,8 +423,14 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
    * menjadi "tercatat".
    */
   const totalPengunjungSeluruhnya = useMemo(
-    () => ringkasan.pax + estimasi.reduce((a, e) => a + e.paxTotal, 0),
-    [ringkasan.pax, estimasi],
+    // Baris estimasi yang SUDAH tersimpan ada di ringkasan.pax (lewat
+    // porsiEstimasi) dan juga di estimasi terbaru. Dulu keduanya
+    // dijumlahkan begitu saja: 10 pengunjung menjadi 20 begitu tombol
+    // Lengkapi ditekan. Porsi tersimpan dikeluarkan dulu, lalu diganti
+    // angka estimasi terbaru — sehingga totalnya benar-benar tidak
+    // berubah setelah Lengkapi, seperti yang dijanjikan di atas.
+    () => ringkasan.pax - porsiEstimasi.pax + estimasi.reduce((a, e) => a + e.paxTotal, 0),
+    [ringkasan.pax, porsiEstimasi.pax, estimasi],
   );
 
   /** Bentuk data untuk bagan tren harian. */
@@ -366,7 +462,7 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
     'Jenis Wisatawan': l.originType === VisitorOrigin.MANCANEGARA ? 'Mancanegara' : 'Nusantara',
     'Daerah / Negara Asal': l.originRegion || '-',
     Segmen: SEGMENT_LABEL[l.segment] || l.segment,
-    'Jenis Layanan': (l.serviceTypes || []).map(t => VISITOR_SERVICE_LABEL[t] || t).join(', ') || '-',
+    'Jenis Layanan': (l.serviceTypes || []).map(labelLayanan).join(', ') || '-',
     'Kanal Pemesanan': VISITOR_CHANNEL_LABEL[l.bookingChannel || VisitorBookingChannel.LANGSUNG],
     'Platform OTA': l.otaName || '-',
     Rombongan: l.groupName || '-',
@@ -453,7 +549,7 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">Data Pengunjung</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Pendataan kunjungan wisatawan berdasarkan penjualan Tiket Masuk</p>
+          <p className="text-xs text-slate-500 mt-0.5">Pendataan kunjungan wisatawan berdasarkan Tiket Masuk dan Tarif Masuk — diinput sesuai jumlah orang</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -544,11 +640,11 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
               {formatNumber(totalPengunjungSeluruhnya)}
             </p>
             <p className="text-[11px] text-white/70 mt-1.5">
-              {totalEstimasiBaru.pax > 0 ? (
+              {selisihBelumDicatat > 0 ? (
                 <>
-                  {formatNumber(ringkasan.pax)} tercatat ·{' '}
+                  {formatNumber(totalPengunjungSeluruhnya - selisihBelumDicatat)} tercatat ·{' '}
                   <span className="text-amber-200 font-semibold">
-                    {formatNumber(totalEstimasiBaru.pax)} dari tiket belum dicatat
+                    {formatNumber(selisihBelumDicatat)} dari tiket belum dicatat
                   </span>
                 </>
               ) : (
@@ -576,8 +672,41 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
       </div>
 
       {hasilSimpan && (
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-          <CheckCircle2 size={13} /> {hasilSimpan}
+        <div
+          role="status"
+          className={`flex items-start gap-2 text-[11px] font-semibold rounded-xl px-3 py-2 border ${
+            hasilGagal
+              ? 'text-rose-800 bg-rose-50 border-rose-200'
+              : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+          }`}
+        >
+          <CheckCircle2 size={13} className="shrink-0 mt-0.5" /> <span>{hasilSimpan}</span>
+        </div>
+      )}
+
+      {/*
+        * Panel Lengkapi di ATAS tabel, selalu terlihat bila ada hari yang
+        * perlu ditulis. Dulu tombol ini hanya ada di dalam tampilan tabel
+        * KOSONG: begitu ada satu saja catatan pada rentang itu, tombolnya
+        * hilang, padahal hari-hari lain masih punya tiket yang belum
+        * tercatat.
+        */}
+      {filtered.length > 0 && estimasiBaru.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
+          <p className="text-[11px] text-amber-900">
+            <strong>{formatNumber(estimasiBaru.length)} hari</strong> punya penjualan tiket yang belum
+            tercatat atau angkanya berubah
+            {selisihBelumDicatat > 0 && <> — <strong>{formatNumber(selisihBelumDicatat)} pengunjung</strong> belum dicatat</>}.
+          </p>
+          <button
+            onClick={handleSimpanEstimasi}
+            disabled={sedangMenyimpan}
+            className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed text-white px-3 py-1.5 rounded-lg transition-colors text-[11px] font-bold shadow-sm"
+          >
+            {sedangMenyimpan
+              ? <><Loader2 size={13} className="animate-spin" /> Melengkapi...</>
+              : <><Sparkles size={13} /> Lengkapi {estimasiBaru.length} Hari</>}
+          </button>
         </div>
       )}
 
@@ -594,7 +723,7 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
           {perLayanan.map(([jenis, d]) => (
             <div key={jenis} className="p-4">
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
-                {VISITOR_SERVICE_LABEL[jenis as VisitorServiceType] || jenis}
+                {labelLayanan(jenis)}
               </p>
               <p className="text-lg font-black text-slate-800">{formatNumber(d.pax)}</p>
               <p className="text-[11px] text-slate-400">{d.kunjungan} kunjungan</p>
@@ -725,7 +854,7 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
                         penjualan tiket yang unit usahanya tak dikenali. */}
                     <div className="max-w-xl mx-auto text-center space-y-2">
                       <p className="text-sm font-bold text-slate-600">
-                        Belum ada catatan kunjungan Tiket Masuk pada rentang ini.
+                        Belum ada catatan kunjungan Tiket Masuk atau Tarif Masuk pada rentang ini.
                       </p>
                       {transaksi.length === 0 ? (
                         <p className="text-[11px] text-slate-500">
@@ -753,8 +882,8 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
                         <div className="space-y-2">
                           <p className="text-[11px] text-slate-500">
                             Ada <strong>{formatNumber(transaksi.length)} transaksi</strong> pada periode ini,
-                            tetapi tidak satu pun memuat penjualan <strong>Tiket Masuk</strong> — hanya
-                            tiket masuk yang jumlahnya berarti orang.
+                            tetapi tidak satu pun memuat penjualan <strong>Tiket Masuk</strong> atau{' '}
+                            <strong>Tarif Masuk</strong> — hanya keduanya yang jumlahnya berarti orang.
                           </p>
                           {kategoriTerjual.length > 0 && (
                             <div>
@@ -818,6 +947,59 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
             </tbody>
           </table>
         </div>
+
+        {tanpaTiket.length > 0 && (
+          <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-600">
+                <strong>{formatNumber(tanpaTiket.length)} catatan</strong>{' '}
+                ({formatNumber(tanpaTiket.reduce((a, l) => a + (l.paxTotal || 0), 0))} orang) pada rentang ini
+                <strong> tidak dihitung</strong>, karena tidak memuat Tiket Masuk maupun Tarif Masuk
+                — termasuk catatan lama Paket Tour / Edukasi dan Sewa Kostum.
+              </p>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => setTampilTanpaTiket(v => !v)}
+                  className="text-[11px] font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 px-2.5 py-1 rounded-lg"
+                >
+                  {tampilTanpaTiket ? 'Sembunyikan' : 'Lihat'}
+                </button>
+                <button
+                  onClick={handleHapusTanpaTiket}
+                  disabled={menghapusTanpaTiket}
+                  className="text-[11px] font-bold text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 disabled:opacity-60 px-2.5 py-1 rounded-lg"
+                >
+                  {menghapusTanpaTiket ? 'Menghapus…' : `Hapus semua (${formatNumber(tanpaTiket.length)})`}
+                </button>
+              </div>
+            </div>
+            {tampilTanpaTiket && (
+              <div className="mt-2.5 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <tbody className="divide-y divide-slate-100">
+                    {tanpaTiket.map(l => (
+                      <tr key={l.id} className="text-slate-500">
+                        <td className="px-2 py-1.5 whitespace-nowrap">{(l.date || '').slice(0, 10)}</td>
+                        <td className="px-2 py-1.5">{l.originRegion || '-'}</td>
+                        <td className="px-2 py-1.5">{l.groupName || '-'}</td>
+                        <td className="px-2 py-1.5">
+                          {(l.serviceTypes || []).map(labelLayanan).join(', ') || 'tanpa layanan'}
+                        </td>
+                        <td className="px-2 py-1.5 text-center font-bold">{l.paxTotal || 0} org</td>
+                        <td className="px-2 py-1.5 text-center">
+                          <button onClick={() => setConfirmDelete(l)} title="Hapus catatan"
+                            className="p-1 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg">
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Dokumen laporan resmi.

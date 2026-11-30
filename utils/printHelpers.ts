@@ -1,5 +1,5 @@
 import { Transaction, StoreSettings, Purchase, BankAccount } from '../types';
-import { formatDateDateOnly, formatIDR, formatNumber } from '../utils';
+import { formatDateDateOnly, formatIDR, formatNumber, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 
 /** Berkas logo lembaga, dipakai di seluruh dokumen cetak & PDF. */
 export const REPORT_LOGO_SRC = '/logo-rep.png';
@@ -56,10 +56,13 @@ export const REPORT_PRINT_SCRIPT = `
     </script>
 `;
 
+// Diurai sebagai jam TOKO. Dulu `new Date(dateStr)`: string kanonik
+// berspasi menjadi Invalid Date di Safari/iPhone — struk tercetak dengan
+// tanggal "Invalid Date" — dan di peramban lain dibaca sebagai jam perangkat.
 const formatDateWithTime = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const datePart = date.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const timePart = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }).replace(':', '.');
+    const date = parseWaktuToko(dateStr);
+    const datePart = date.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const timePart = date.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).replace(':', '.');
     return `${datePart} ${timePart}`;
 };
 
@@ -678,7 +681,7 @@ export const generatePrintTransactionDetail = (tx: Transaction, settings: StoreS
                 </table>
 
                 <div class="footer">
-                    <p>Dicetak pada: ${new Date().toLocaleString('id-ID')}</p>
+                    <p>Dicetak pada: ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</p>
                 </div>
                 <script>window.addEventListener('afterprint', function() { window.close(); }); window.print();</script>
             </body>
@@ -816,7 +819,7 @@ export const generatePrintPurchaseDetail = (purchase: Purchase, settings: StoreS
                 </table>
 
                 <div class="footer">
-                    <p>Dicetak pada: ${new Date().toLocaleString('id-ID')}</p>
+                    <p>Dicetak pada: ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</p>
                 </div>
                 <script>window.onafterprint = function() { window.close(); }; window.print();</script>
             </body>
@@ -1238,7 +1241,7 @@ export const generatePrintDashboard = (
 
                 <div class="footer">
                     <div>Dicetak Oleh: Admin</div>
-                    <div>${new Date().toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short' })}</div>
+                    <div>${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE, dateStyle: 'full', timeStyle: 'short' })}</div>
                 </div>
             </div>
             <script>window.print();</script>

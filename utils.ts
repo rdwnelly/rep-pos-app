@@ -41,8 +41,10 @@ export const formatNumber = (amount: number | string | null | undefined, decimal
 
 export const formatDate = (dateString: string): string => {
   if (!dateString) return '-';
-  const str = typeof dateString === 'string' ? dateString.replace(' ', 'T') : dateString;
-  const d = new Date(str);
+  // Diurai sebagai waktu toko. Dulu `new Date(str.replace(' ', 'T'))`,
+  // yang membaca string tanpa zona sebagai jam PERANGKAT — jamnya bergeser
+  // dua jam di perangkat ber-WIB, sembilan jam di server.
+  const d = parseWaktuToko(dateString);
   if (isNaN(d.getTime())) return '-';
   return new Intl.DateTimeFormat('id-ID', {
     weekday: 'long',
@@ -57,8 +59,10 @@ export const formatDate = (dateString: string): string => {
 
 export const formatDateDateOnly = (dateString: string): string => {
   if (!dateString) return '-';
-  const str = typeof dateString === 'string' ? dateString.replace(' ', 'T') : dateString;
-  const d = new Date(str);
+  // Diurai sebagai waktu toko. Dulu `new Date(str.replace(' ', 'T'))`,
+  // yang membaca string tanpa zona sebagai jam PERANGKAT — jamnya bergeser
+  // dua jam di perangkat ber-WIB, sembilan jam di server.
+  const d = parseWaktuToko(dateString);
   if (isNaN(d.getTime())) return '-';
   return new Intl.DateTimeFormat('id-ID', {
     weekday: 'long',
@@ -71,8 +75,10 @@ export const formatDateDateOnly = (dateString: string): string => {
 
 export const formatTimeOnly = (dateString: string): string => {
   if (!dateString) return '-';
-  const str = typeof dateString === 'string' ? dateString.replace(' ', 'T') : dateString;
-  const d = new Date(str);
+  // Diurai sebagai waktu toko. Dulu `new Date(str.replace(' ', 'T'))`,
+  // yang membaca string tanpa zona sebagai jam PERANGKAT — jamnya bergeser
+  // dua jam di perangkat ber-WIB, sembilan jam di server.
+  const d = parseWaktuToko(dateString);
   if (isNaN(d.getTime())) return '-';
   return new Intl.DateTimeFormat('id-ID', {
     hour: '2-digit',
@@ -177,6 +183,133 @@ export const toCanonicalDate = (date: Date = new Date()): string => {
 export const toCanonicalDay = (date: Date = new Date()): string =>
   toCanonicalDate(date).slice(0, 10);
 
+// ─── Waktu toko (WIT) yang tidak bergantung pada jam perangkat ─────────
+//
+// Tanggal tersimpan berformat "YYYY-MM-DD HH:mm:ss" pada WIT, TANPA
+// keterangan zona waktu. `new Date("2026-11-30 10:00:00")` menguraikan
+// string seperti itu sebagai jam PERANGKAT: benar di HP yang disetel
+// WIT, bergeser dua jam di laptop ber-WIB, sembilan jam di server
+// (Vercel berjalan di UTC). Begitu pula `getHours()`, `getDate()`, dan
+// `new Date(tahun, bulan, tanggal)` — semuanya membaca jam perangkat.
+//
+// Fungsi-fungsi di bawah menafsirkan dan menyusun waktu sebagai WIT di
+// perangkat mana pun. WIT tidak punya musim panas: offsetnya SELALU
+// +09:00, jadi pergeseran tetap ini tepat — tanpa basis data zona waktu.
+// Lihat tests/waktu-toko.ts, yang dijalankan di bawah tiga zona waktu
+// perangkat berbeda dan harus memberi hasil yang sama persis.
+
+const OFFSET_TOKO_MS = 9 * 60 * 60 * 1000;
+const OFFSET_TOKO = '+09:00';
+
+/**
+ * Urai nilai tanggal apa pun sebagai WAKTU TOKO.
+ *
+ *   "2026-11-30 10:00:00"       → 10:00 WIT (format kanonik)
+ *   "2026-11-30T10:00:00"       → 10:00 WIT (tanpa offset = waktu toko)
+ *   "2026-11-30"                → 00:00 WIT (bukan tengah malam UTC,
+ *                                 yang dipakai `new Date()` untuk ini)
+ *   "2026-11-30T01:00:00.000Z"  → instan itu apa adanya (sudah ber-zona)
+ *   Date / angka / Timestamp    → instan itu apa adanya
+ *
+ * Mengembalikan Date tidak valid (bukan melempar) untuk masukan rusak,
+ * supaya pemanggil yang sudah memeriksa isNaN(getTime()) tetap bekerja.
+ */
+export const parseWaktuToko = (nilai: unknown): Date => {
+  if (nilai instanceof Date) return new Date(nilai.getTime());
+  if (typeof nilai === 'number') return new Date(nilai);
+  if (nilai && typeof nilai === 'object' && typeof (nilai as { toDate?: unknown }).toDate === 'function') {
+    return (nilai as { toDate: () => Date }).toDate();
+  }
+  // Timestamp Firestore yang sudah diserialisasi (mis. lewat JSON):
+  // tinggal { seconds, nanoseconds } tanpa method toDate().
+  if (nilai && typeof nilai === 'object' && typeof (nilai as { seconds?: unknown }).seconds === 'number') {
+    const { seconds, nanoseconds = 0 } = nilai as { seconds: number; nanoseconds?: number };
+    return new Date(seconds * 1000 + Math.floor(nanoseconds / 1e6));
+  }
+  if (typeof nilai !== 'string') return new Date(NaN);
+
+  const s = nilai.trim();
+  if (!s) return new Date(NaN);
+
+  // Sudah membawa zona waktu sendiri: Z, +09:00, -0500, dst.
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) return new Date(s);
+
+  // Hanya tanggal.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date(`${s}T00:00:00${OFFSET_TOKO}`);
+
+  // Tanggal + jam tanpa zona: dianggap waktu toko.
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)$/);
+  if (m) {
+    const jam = m[2].length === 5 ? `${m[2]}:00` : m[2];
+    return new Date(`${m[1]}T${jam}${OFFSET_TOKO}`);
+  }
+
+  return new Date(s);
+};
+
+/** Hari kerja toko ("YYYY-MM-DD", WIT) dari nilai tanggal apa pun. */
+export const hariToko = (nilai: unknown): string => {
+  const d = parseWaktuToko(nilai);
+  return Number.isNaN(d.getTime()) ? '' : toCanonicalDay(d);
+};
+
+/** Milidetik sejak epoch — untuk mengurutkan; tanggal rusak menjadi 0. */
+export const waktuMs = (nilai: unknown): number => {
+  const t = parseWaktuToko(nilai).getTime();
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * Komponen kalender pada WIT — pengganti getFullYear(), getMonth(),
+ * getDate(), getHours(), getMinutes(), getDay() yang membaca jam
+ * perangkat. `bulan` 0–11 dan `hari` 0 = Minggu, sama seperti Date.
+ */
+export const bagianWaktuToko = (nilai: unknown = new Date()) => {
+  const d = new Date(parseWaktuToko(nilai).getTime() + OFFSET_TOKO_MS);
+  return {
+    tahun: d.getUTCFullYear(),
+    bulan: d.getUTCMonth(),
+    tanggal: d.getUTCDate(),
+    jam: d.getUTCHours(),
+    menit: d.getUTCMinutes(),
+    detik: d.getUTCSeconds(),
+    hari: d.getUTCDay(),
+  };
+};
+
+/**
+ * Susun instan dari komponen kalender WIT — pengganti
+ * `new Date(tahun, bulan, tanggal, jam, ...)` yang memakai jam perangkat.
+ * Melimpah seperti Date: tanggal 0 = hari terakhir bulan sebelumnya.
+ */
+export const waktuToko = (
+  tahun: number, bulan: number, tanggal = 1,
+  jam = 0, menit = 0, detik = 0, ms = 0,
+): Date => new Date(Date.UTC(tahun, bulan, tanggal, jam, menit, detik, ms) - OFFSET_TOKO_MS);
+
+/**
+ * Pukul 00:00:00.000 WIT pada hari toko yang memuat `nilai`.
+ * Pengganti `d.setHours(0, 0, 0, 0)`, yang menyetel tengah malam
+ * PERANGKAT — di laptop ber-WIB itu pukul 02:00 WIT.
+ */
+export const awalHariToko = (nilai: unknown = new Date()): Date => {
+  const b = bagianWaktuToko(nilai);
+  return waktuToko(b.tahun, b.bulan, b.tanggal);
+};
+
+/** Pukul 23:59:59.999 WIT pada hari toko yang memuat `nilai`. */
+export const akhirHariToko = (nilai: unknown = new Date()): Date => {
+  const b = bagianWaktuToko(nilai);
+  return waktuToko(b.tahun, b.bulan, b.tanggal, 23, 59, 59, 999);
+};
+
+/**
+ * Geser `nilai` sejumlah hari. Tepat karena WIT tidak punya musim panas:
+ * satu hari toko selalu 24 jam.
+ */
+export const tambahHari = (nilai: unknown, hari: number): Date =>
+  new Date(parseWaktuToko(nilai).getTime() + hari * 24 * 60 * 60 * 1000);
+
 /**
  * Batas query untuk satu rentang hari, inklusif di kedua ujung.
  *
@@ -235,6 +368,56 @@ export const dayWindow = (day: string, padDays = 1) => {
   return { dari: geser(-1), sampai: geser(1) };
 };
 
+/**
+ * Berapa hari ke belakang yang dimuat layar riwayat secara bawaan.
+ *
+ * Sebelumnya layar riwayat membuka dengan tanggal KOSONG, yang berarti
+ * "semua" — setiap kali dibuka, seluruh koleksi transaksi diunduh, dan
+ * koleksi itu bertambah setiap hari. Di paket Spark kuotanya 50.000
+ * baca per hari; dengan beberapa ribu transaksi, satu layar yang dibuka
+ * belasan kali sehari sudah menghabiskan sebagian besarnya.
+ *
+ * Tiga puluh hari, bukan "bulan berjalan": pada tanggal 1 pagi, "bulan
+ * berjalan" hanya berisi beberapa jam, dan riwayat kemarin tiba-tiba
+ * lenyap dari layar. Tiga puluh hari selalu memberi sebulan penuh.
+ */
+/**
+ * Buang gambar dari setiap item sebelum transaksi atau open bill disimpan.
+ *
+ * Keranjang dibangun dengan `{ ...product, qty, finalPrice }`, sehingga
+ * gambar produk — base64 150×150, sekitar 7–20 KB — ikut tersalin ke
+ * SETIAP baris barang di SETIAP transaksi. Data transaksinya sendiri
+ * hanya sekitar 1 KB, jadi gambar itu yang membuat koleksi transaksi
+ * membengkak menuju batas 1 GiB paket Spark. Tidak ada satu layar pun
+ * yang membaca gambar dari item transaksi: struk, riwayat, dan laporan
+ * memakai nama, qty, dan harga; gambar di layar Kasir diambil dari
+ * produk, bukan dari keranjang.
+ *
+ * Field `image` dibuang seluruhnya, tidak dikosongkan — string kosong
+ * pun tetap memakan ruang di setiap baris.
+ */
+export const tanpaGambarItem = <T extends { items?: unknown }>(dokumen: T): T => {
+  if (!dokumen || !Array.isArray(dokumen.items)) return dokumen;
+  return {
+    ...dokumen,
+    items: dokumen.items.map((item: unknown) => {
+      if (!item || typeof item !== 'object' || !('image' in item)) return item;
+      const { image: _gambar, ...sisa } = item as Record<string, unknown>;
+      return sisa;
+    }),
+  };
+};
+
+export const HARI_RENTANG_BAWAAN = 30;
+
+/** Rentang bawaan: HARI_RENTANG_BAWAAN hari terakhir, s/d hari ini (WIT). */
+export const rentangBawaan = (hariIni: string = toCanonicalDay()) => {
+  const sampai = hariIni.slice(0, 10);
+  const d = new Date(`${sampai}T12:00:00Z`); // tengah hari: aman dari DST
+  d.setUTCDate(d.getUTCDate() - (HARI_RENTANG_BAWAAN - 1));
+  return { dari: d.toISOString().slice(0, 10), sampai };
+};
+
 export const dayRangeBounds = (startDay: string, endDay: string) => ({
   start: startDay.slice(0, 10),
   end: `${endDay.slice(0, 10)}T23:59:59.999Z`,
@@ -290,7 +473,7 @@ export const exportToExcel = (data: any[], fileNamePrefix: string, sheetName: st
         worksheet['!cols'] = cols;
     }
 
-    const dateStr = new Date().toISOString().split('T')[0];
+    const dateStr = toCanonicalDay();
     let finalPrefix = fileNamePrefix;
     if (!finalPrefix.startsWith('Laporan_Harian_Kasir_REP_')) {
        finalPrefix = 'Laporan_Harian_Kasir_REP_' + finalPrefix;

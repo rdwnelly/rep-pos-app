@@ -4,7 +4,7 @@ import { pesanTolakanStok } from '../utils/pesanTolakanStok';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Product, StockAdjustment, User, Category, StoreSettings } from '../types';
-import { formatDate, formatDateDateOnly, formatTimeOnly, generateUUID, formatIDR, exportToCSV, exportToExcel } from '../utils';
+import { formatDate, formatDateDateOnly, formatTimeOnly, generateUUID, formatIDR, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE, toCanonicalDate, tambahHari, bagianWaktuToko, waktuToko } from '../utils';
 import {
     Search, Filter, RotateCcw, Save, Package, TrendingUp, TrendingDown,
     FileText, Printer, Download, FileSpreadsheet, Calendar, X, Trash2,
@@ -35,15 +35,9 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
     // ==========================================
     // DATE & TIME PICKER UTILITIES
     // ==========================================
-    const getNowDateTimeLocal = () => {
-        const now = new Date();
-        const year = now.getFullYear();
-        const month = String(now.getMonth() + 1).padStart(2, '0');
-        const day = String(now.getDate()).padStart(2, '0');
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-        return `${year}-${month}-${day}T${hours}:${minutes}`;
-    };
+    // Nilai datetime-local "sekarang" dalam WIT. Pasangannya diurai lewat
+    // parseWaktuToko, jadi masukan ini selalu berarti jam toko.
+    const getNowDateTimeLocal = () => toCanonicalDate().slice(0, 16).replace(' ', 'T');
 
     // Shared Input Date, Day & Time State for Stock Opname
     const [opnameDateTime, setOpnameDateTime] = useState<string>(getNowDateTimeLocal());
@@ -51,16 +45,16 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
     // Helper for Day Name in Indonesian
     const getDayName = (dateStr: string) => {
         if (!dateStr) return '-';
-        const d = new Date(dateStr);
+        const d = parseWaktuToko(dateStr);
         if (isNaN(d.getTime())) return '-';
-        return d.toLocaleDateString('id-ID', { weekday: 'long' });
+        return d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long' });
     };
 
     const getFullDateDisplay = (dateStr: string) => {
         if (!dateStr) return '-';
-        const d = new Date(dateStr);
+        const d = parseWaktuToko(dateStr);
         if (isNaN(d.getTime())) return '-';
-        return d.toLocaleDateString('id-ID', {
+        return d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE,
             weekday: 'long',
             day: 'numeric',
             month: 'long',
@@ -70,9 +64,9 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
 
     const getTimeDisplay = (dateStr: string) => {
         if (!dateStr) return '-';
-        const d = new Date(dateStr);
+        const d = parseWaktuToko(dateStr);
         if (isNaN(d.getTime())) return '-';
-        return d.toLocaleTimeString('id-ID', {
+        return d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE,
             hour: '2-digit',
             minute: '2-digit'
         });
@@ -287,7 +281,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
         setIsBulkSubmitting(true);
         setBulkProgress({ current: 0, total: itemsToAdjust.length });
 
-        const adjustmentIsoDate = opnameDateTime ? new Date(opnameDateTime).toISOString() : new Date().toISOString();
+        const adjustmentIsoDate = opnameDateTime ? parseWaktuToko(opnameDateTime).toISOString() : new Date().toISOString();
 
         try {
             for (let i = 0; i < itemsToAdjust.length; i++) {
@@ -396,7 +390,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
         const finalReason = reason === 'Lain-lain' ? (customReason || 'Lain-lain') : reason;
         const previousStock = selectedProduct.stock;
         const currentStock = adjustmentType === 'INCREASE' ? previousStock + quantity : previousStock - quantity;
-        const adjustmentIsoDate = opnameDateTime ? new Date(opnameDateTime).toISOString() : new Date().toISOString();
+        const adjustmentIsoDate = opnameDateTime ? parseWaktuToko(opnameDateTime).toISOString() : new Date().toISOString();
 
         setIsSubmitting(true);
         try {
@@ -449,31 +443,24 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
 
     // Quick Date Filter Helpers
     const setQuickDateFilter = (type: 'today' | 'yesterday' | '7days' | 'thisMonth' | 'all') => {
+        // "Hari ini", "kemarin", dan "bulan ini" menurut WIT.
         const now = new Date();
-        const formatDateString = (d: Date) => {
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            return `${y}-${m}-${day}`;
-        };
+        const formatDateString = (d: Date) => hariToko(d);
 
         if (type === 'today') {
             const todayStr = formatDateString(now);
             setStartDate(todayStr);
             setEndDate(todayStr);
         } else if (type === 'yesterday') {
-            const yesterday = new Date(now);
-            yesterday.setDate(yesterday.getDate() - 1);
-            const yestStr = formatDateString(yesterday);
+            const yestStr = formatDateString(tambahHari(now, -1));
             setStartDate(yestStr);
             setEndDate(yestStr);
         } else if (type === '7days') {
-            const sevenDaysAgo = new Date(now);
-            sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-            setStartDate(formatDateString(sevenDaysAgo));
+            setStartDate(formatDateString(tambahHari(now, -6)));
             setEndDate(formatDateString(now));
         } else if (type === 'thisMonth') {
-            const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+            const { tahun, bulan } = bagianWaktuToko(now);
+            const firstDay = waktuToko(tahun, bulan, 1);
             setStartDate(formatDateString(firstDay));
             setEndDate(formatDateString(now));
         } else if (type === 'all') {
@@ -497,7 +484,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
 
         if (startDate || endDate) {
             items = items.filter(item => {
-                const itemDateStr = new Date(item.date).toISOString().split('T')[0];
+                const itemDateStr = hariToko(item.date);
                 if (startDate && itemDateStr < startDate) return false;
                 if (endDate && itemDateStr > endDate) return false;
                 return true;
@@ -529,7 +516,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
             );
         }
 
-        return items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        return items.sort((a, b) => parseWaktuToko(b.date).getTime() - parseWaktuToko(a.date).getTime());
     }, [stockAdjustments, startDate, endDate, historyTypeFilter, historyReasonFilter, historyCategoryFilter, historySearchQuery, products]);
 
     // Grouped Adjustments by Day
@@ -548,12 +535,12 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
         }> = {};
 
         filteredAdjustments.forEach(item => {
-            const d = new Date(item.date);
-            const dateKey = isNaN(d.getTime()) ? 'Lainnya' : d.toISOString().split('T')[0];
+            const d = parseWaktuToko(item.date);
+            const dateKey = isNaN(d.getTime()) ? 'Lainnya' : hariToko(d);
 
             if (!groups[dateKey]) {
-                const dayName = isNaN(d.getTime()) ? '-' : d.toLocaleDateString('id-ID', { weekday: 'long' });
-                const formattedDate = isNaN(d.getTime()) ? '-' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+                const dayName = isNaN(d.getTime()) ? '-' : d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long' });
+                const formattedDate = isNaN(d.getTime()) ? '-' : d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' });
                 groups[dateKey] = {
                     dateKey,
                     dayName,
@@ -834,7 +821,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
                         </div>
                         <div style="text-align: right; font-size: 10px; color: #64748b;">
                             <div><strong>Periode Audit:</strong> ${startDate ? getFullDateDisplay(startDate) : 'Semua'} s/d ${endDate ? getFullDateDisplay(endDate) : 'Hari Ini'}</div>
-                            <div>Dicetak pada: ${new Date().toLocaleString('id-ID')}</div>
+                            <div>Dicetak pada: ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</div>
                         </div>
                     </div>
 
@@ -915,7 +902,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
             return {
                 'No': idx + 1,
                 'Hari': getDayName(item.date),
-                'Tanggal': new Date(item.date).toLocaleDateString('id-ID'),
+                'Tanggal': parseWaktuToko(item.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
                 'Jam / Waktu': getTimeDisplay(item.date),
                 'SKU / Barcode': product?.sku || '-',
                 'Nama Produk': item.productName,
@@ -962,11 +949,11 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
             const product = products.find(p => p.id === item.productId);
             const hpp = product?.hpp || 0;
             const varianceVal = item.qty * hpp;
-            const d = new Date(item.date);
+            const d = parseWaktuToko(item.date);
             return [
                 item.id,
                 getDayName(item.date),
-                d.toLocaleDateString('id-ID'),
+                d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
                 getTimeDisplay(item.date),
                 product?.sku || '-',
                 item.productName,
@@ -1145,7 +1132,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
 
                         {/* Badge Hari & Tanggal Lengkap */}
                         <div className="bg-amber-100 text-amber-900 px-2.5 py-1 rounded-lg text-xs font-extrabold border border-amber-300 font-mono flex items-center gap-1.5">
-                            <span>📅 {getDayName(opnameDateTime)}, {new Date(opnameDateTime).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                            <span>📅 {getDayName(opnameDateTime)}, {parseWaktuToko(opnameDateTime).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}</span>
                             <span className="text-amber-700">• {getTimeDisplay(opnameDateTime)} WIB</span>
                         </div>
 
@@ -2100,7 +2087,7 @@ export const RealStockCheck: React.FC<RealStockCheckProps> = ({ currentUser }) =
                                         <td className="p-3.5 text-slate-600 whitespace-nowrap">
                                             <div className="flex flex-col">
                                                 <span className="font-extrabold text-slate-900">{getDayName(item.date)}</span>
-                                                <span className="text-[10px] text-slate-400 font-mono">{new Date(item.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                                <span className="text-[10px] text-slate-400 font-mono">{parseWaktuToko(item.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}</span>
                                             </div>
                                         </td>
                                         <td className="p-3.5 text-center whitespace-nowrap bg-amber-50/20">

@@ -12,6 +12,7 @@ import {
   VisitorSegment,
   VisitorServiceType,
   VISITOR_SERVICE_LABEL,
+  adalahLayananKunjungan,
   VisitorBookingChannel,
   VISITOR_CHANNEL_LABEL,
   COMMON_OTA_PLATFORMS,
@@ -92,6 +93,12 @@ export const VisitorLogModal: React.FC<Props> = ({
   const [facilities, setFacilities] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * Pesan di DALAM form, bukan alert(). Peramban boleh menolak
+   * memunculkan dialog; penolakan validasi yang tak terlihat membuat
+   * tombol Simpan tampak tidak melakukan apa-apa.
+   */
+  const [pesan, setPesan] = useState<string | null>(null);
 
   const paxTotal = useMemo(
     () => (parseInt(paxAdult) || 0) + (parseInt(paxChild) || 0),
@@ -103,27 +110,42 @@ export const VisitorLogModal: React.FC<Props> = ({
     : COMMON_COUNTRIES;
 
   const toggleService = (t: VisitorServiceType) => {
+    setPesan(null);
     setServiceTypes(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]);
   };
+
+  /**
+   * Laporan Data Pengunjung dihitung dari kunjungan bertiket masuk.
+   * Catatan tanpa Tiket Masuk tetap tersimpan, tapi tidak dihitung —
+   * dan dulu petugas baru tahu setelah mencarinya dan tidak ketemu.
+   */
+  const tanpaTiketMasuk = !serviceTypes.some(adalahLayananKunjungan);
 
   const toggleFacility = (name: string) => {
     setFacilities(prev => prev.includes(name) ? prev.filter(f => f !== name) : [...prev, name]);
   };
 
   const handleSave = async () => {
+    setPesan(null);
     if (paxTotal <= 0) {
-      alert('Jumlah pengunjung minimal 1 orang.');
+      setPesan('Jumlah pengunjung minimal 1 orang.');
       return;
     }
     if (!originRegion.trim()) {
-      alert(originType === VisitorOrigin.NUSANTARA
+      setPesan(originType === VisitorOrigin.NUSANTARA
         ? 'Provinsi asal wajib diisi untuk laporan kunjungan.'
         : 'Negara asal wajib diisi untuk laporan kunjungan.');
       return;
     }
-
     if (bookingChannel === VisitorBookingChannel.OTA && !otaName.trim()) {
-      alert('Sebutkan platform pemesanannya, misalnya Traveloka atau Booking.com.');
+      setPesan('Sebutkan platform pemesanannya, misalnya Traveloka atau Booking.com.');
+      return;
+    }
+    if (!recordedById) {
+      // Aturan Firestore mewajibkan pencatat = pengguna yang masuk.
+      // Tanpa id, penyimpanan PASTI ditolak dengan pesan yang tidak
+      // menjelaskan apa pun — lebih baik dihentikan di sini.
+      setPesan('Data pengguna belum terbaca. Muat ulang halaman, lalu coba lagi.');
       return;
     }
 
@@ -159,7 +181,11 @@ export const VisitorLogModal: React.FC<Props> = ({
       onClose();
     } catch (error: any) {
       console.error('Gagal menyimpan data pengunjung:', error);
-      alert('Gagal menyimpan data pengunjung: ' + (error?.message || error));
+      const ditolak = error?.code === 'permission-denied'
+        || /insufficient permissions/i.test(String(error?.message ?? ''));
+      setPesan(ditolak
+        ? 'Ditolak server. Periksa jumlah dewasa dan anak (harus bilangan bulat), lalu coba lagi.'
+        : 'Gagal menyimpan: ' + (error?.message || error));
     } finally {
       setIsSaving(false);
     }
@@ -211,6 +237,13 @@ export const VisitorLogModal: React.FC<Props> = ({
                 </button>
               ))}
             </div>
+            {tanpaTiketMasuk && (
+              <p className="mt-1.5 text-[11px] leading-snug text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                Pilih <strong>Tiket Masuk</strong> atau <strong>Tarif Masuk</strong>. Tanpa
+                salah satunya, kunjungan ini tetap tersimpan tapi <strong>tidak dihitung</strong>{' '}
+                di laporan Data Pengunjung.
+              </p>
+            )}
           </div>
 
           <div>
@@ -303,6 +336,10 @@ export const VisitorLogModal: React.FC<Props> = ({
           </div>
 
           {/* Jumlah — total dihitung, bukan diketik */}
+          <p className="text-[11px] text-slate-500 -mb-2">
+            Isi sesuai <strong>jumlah orang</strong> — satu Tiket Masuk atau Tarif Masuk untuk satu orang.
+            {prefill?.suggestedPax ? <> Terisi dari {prefill.suggestedPax} tiket/tarif yang baru terjual.</> : null}
+          </p>
           <div className="grid grid-cols-3 gap-2.5">
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-1.5">Dewasa</label>
@@ -375,6 +412,11 @@ export const VisitorLogModal: React.FC<Props> = ({
         </div>
 
         <div className="p-4 bg-white border-t border-slate-200 flex flex-col gap-2">
+          {pesan && (
+            <p role="status" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {pesan}
+            </p>
+          )}
           <button
             onClick={handleSave}
             disabled={isSaving || paxTotal <= 0}

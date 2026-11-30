@@ -1,9 +1,11 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { useRentangTanggal } from '../hooks/useRentangTanggal';
+import { TombolRentang } from '../components/TombolRentang';
 import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Transaction, PaymentStatus, CashFlow, CashFlowType, Purchase, Supplier, PaymentMethod, CashFlow as CashFlowTypeInterface, StoreSettings, BankAccount, User, UserRole, TransactionType, PurchaseType, Category } from '../types';
-import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, generateId, exportToExcel, toCanonicalDate } from '../utils';
+import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, generateId, exportToExcel, toCanonicalDate, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 import { generatePrintInvoice, generatePrintTransactionDetail, generatePrintPurchaseDetail, generatePrintPurchaseNote, buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -22,9 +24,38 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
     const [activeTab, setActiveTab] = useState<'history' | 'debt_customer' | 'purchase_history' | 'debt_supplier' | 'cashflow' | 'profit_loss' | 'manual_cash_report'>(defaultTab);
 
     // Data State with useData
-    const transactions = useData(() => StorageService.getTransactions(), [], 'transactions') || [];
-    const purchases = useData(() => StorageService.getPurchases(), [], 'purchases') || [];
-    const cashFlows = useData(() => StorageService.getCashFlow(), [], 'cashflow') || [];
+    // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
+    const rentang = useRentangTanggal();
+    const { startDate, setStartDate, endDate, setEndDate } = rentang;
+
+    /*
+     * Tiga koleksi terbesar di aplikasi, dulu diunduh UTUH setiap kali
+     * Riwayat & Utang dibuka — layar yang paling sering dibuka kasir.
+     *
+     * Sekarang yang diunduh rentangnya, ditambah tiga hal yang tidak boleh
+     * ikut terpotong (lihat getDataRentang):
+     *
+     *   - piutang & utang yang belum lunas, semua waktu — tab Piutang dan
+     *     Utang tidak memakai saringan tanggal, dan harus tetap lengkap;
+     *   - seluruh retur — openReturnTxModal / openReturnPurchaseModal
+     *     menghitung sisa yang boleh diretur dari retur sebelumnya; kalau
+     *     retur lama hilang, retur berikutnya bisa melebihi jumlah yang
+     *     dijual;
+     *   - dokumen yang dirujuk silang — faktur di balik baris arus kas,
+     *     transaksi induk sebuah retur.
+     *
+     * Daftar riwayat, Laba Rugi, dan Kas Manual semuanya memakai versi
+     * filtered* yang disaring tanggal, jadi dokumen tambahan itu tidak
+     * muncul di sana dan tidak menggeser angka apa pun.
+     */
+    const dataRentang = useData(
+        () => StorageService.getDataRentang(startDate, endDate, { utang: true, pembelian: true, kas: true }),
+        [startDate, endDate],
+        ['transactions', 'purchases', 'cashflow'],
+    );
+    const transactions = dataRentang?.transactions || [];
+    const purchases = dataRentang?.purchases || [];
+    const cashFlows = dataRentang?.cashFlows || [];
     const suppliers = useData(() => StorageService.getSuppliers(), [], 'suppliers') || [];
     const customers = useData(() => StorageService.getCustomers(), [], 'customers') || [];
     const banks = useData(() => StorageService.getBanks(), [], 'banks') || [];
@@ -68,8 +99,6 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
     const loadMoreRef = useRef<HTMLDivElement>(null);
 
     // Filter State
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [categoryFilter, setCategoryFilter] = useState(''); // Filter category for cashflow
     const [paymentMethodFilter, setPaymentMethodFilter] = useState(''); // Filter payment method for cashflow
@@ -122,10 +151,10 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
     };
 
     // Helper for Jakarta Date
-    const getJakartaDateStr = (dateStr: string) => {
-        const date = new Date(dateStr);
-        return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
-    };
+    // Dulu memakai 'Asia/Jakarta' (WIB): transaksi pukul 00:00–01:59 WIT
+    // masuk ke hari sebelumnya. Toko ini ber-WIT.
+    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+    const getJakartaDateStr = (dateStr: string) => hariToko(dateStr);
 
     // Detail Modal State
     const bluetooth = useBluetoothPrinter();
@@ -710,12 +739,12 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
     const getExactTimestamp = (item: any): number => {
         if (item.createdAt) {
             const createdStr = typeof item.createdAt === 'string' ? item.createdAt.replace(' ', 'T') : item.createdAt;
-            const createdTime = new Date(createdStr).getTime();
+            const createdTime = parseWaktuToko(createdStr).getTime();
             if (!isNaN(createdTime) && createdTime > 0) return createdTime;
         }
         if (item.date) {
             const dateStr = typeof item.date === 'string' ? item.date.replace(' ', 'T') : item.date;
-            const time = new Date(dateStr).getTime();
+            const time = parseWaktuToko(dateStr).getTime();
             if (!isNaN(time) && time > 0) return time;
         }
         if (item.id) {
@@ -1426,7 +1455,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         if (activeTab === 'history') {
             headers = ['ID', 'Tanggal', 'Waktu', 'Faktur', 'Pelanggan', 'Unit Usaha', 'Item', 'Keterangan', 'Kasir', 'Total', 'Dibayar', 'Piutang', 'Kembalian', 'Status', 'Metode'];
             rows = filteredTransactions.map(t => {
-                const d = new Date(t.date);
+                const d = parseWaktuToko(t.date);
                 const remaining = t.totalAmount - t.amountPaid;
                 const piutang = remaining > 0 ? remaining : 0;
                 const kembalian = remaining < 0 ? Math.abs(remaining) : 0;
@@ -1436,7 +1465,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 if (t.isReturned && t.type !== TransactionType.RETURN) {
                     status += ' (Ada Retur)';
                 }
-                return [t.id, d.toLocaleDateString('id-ID'), d.toLocaleTimeString('id-ID'), t.invoiceNumber || '-', t.customerName, catSummary, itemsSummary, t.paymentNote || '-', t.cashierName, t.totalAmount, t.amountPaid, piutang, kembalian, status, t.paymentMethod]
+                return [t.id, d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }), d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }), t.invoiceNumber || '-', t.customerName, catSummary, itemsSummary, t.paymentNote || '-', t.cashierName, t.totalAmount, t.amountPaid, piutang, kembalian, status, t.paymentMethod]
             });
             filename = 'laporan-transaksi.csv';
         } else if (activeTab === 'debt_customer') {
@@ -1446,7 +1475,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         } else if (activeTab === 'purchase_history') {
             headers = ['ID', 'Tanggal', 'Waktu', 'Faktur', 'Supplier', 'Keterangan', 'Jml Item', 'Total', 'Dibayar', 'Status'];
             rows = filteredPurchases.map(p => {
-                const d = new Date(p.date);
+                const d = parseWaktuToko(p.date);
                 const itemCount = p.items ? p.items.reduce((sum, i) => sum + i.qty, 0) : 0;
                 let status = p.type === PurchaseType.RETURN ? 'RETUR' : (p.paymentStatus === 'BELUM_LUNAS' ? 'BELUM LUNAS' : p.paymentStatus);
                 if (p.isReturned && p.type !== PurchaseType.RETURN) {
@@ -1459,7 +1488,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                         description += ` (Ref Faktur: ${original.invoiceNumber})`;
                     }
                 }
-                return [p.id, d.toLocaleDateString('id-ID'), d.toLocaleTimeString('id-ID'), p.invoiceNumber || '-', p.supplierName, description, itemCount, p.totalAmount, p.amountPaid, status]
+                return [p.id, d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }), d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }), p.invoiceNumber || '-', p.supplierName, description, itemCount, p.totalAmount, p.amountPaid, status]
             });
             filename = 'laporan-pembelian.csv';
         } else if (activeTab === 'debt_supplier') {
@@ -1514,10 +1543,10 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
             const manualFlows = filteredCashFlows.filter(cf => !cf.referenceId);
             headers = ['Tanggal', 'Waktu', 'Akun', 'Keterangan', 'Uang Masuk', 'Uang Keluar', 'Metode', 'Bank'];
             rows = manualFlows.map(c => {
-                const d = new Date(c.date);
+                const d = parseWaktuToko(c.date);
                 return [
-                    d.toLocaleDateString('id-ID'),
-                    d.toLocaleTimeString('id-ID'),
+                    d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                    d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                     c.category,
                     c.description,
                     c.type === CashFlowType.IN ? c.amount : 0,
@@ -1553,8 +1582,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 }
                 return {
                     'ID Transaksi': t.id,
-                    'Tanggal': new Date(t.date).toLocaleDateString('id-ID'),
-                    'Waktu': new Date(t.date).toLocaleTimeString('id-ID'),
+                    'Tanggal': parseWaktuToko(t.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                    'Waktu': parseWaktuToko(t.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                     'Faktur': t.invoiceNumber || '-',
                     'Tipe': t.type === TransactionType.RETURN ? 'RETUR' : 'PENJUALAN',
                     'Pelanggan': t.customerName,
@@ -1610,8 +1639,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 }
                 return {
                     'ID Pembelian': p.id,
-                    'Tanggal': new Date(p.date).toLocaleDateString('id-ID'),
-                    'Waktu': new Date(p.date).toLocaleTimeString('id-ID'),
+                    'Tanggal': parseWaktuToko(p.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                    'Waktu': parseWaktuToko(p.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                     'Faktur': p.invoiceNumber || '-',
                     'Supplier': p.supplierName,
                     'Keterangan': description,
@@ -1676,8 +1705,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                     }
                 }
                 return {
-                    'Tanggal': new Date(c.date).toLocaleDateString('id-ID'),
-                    'Waktu': new Date(c.date).toLocaleTimeString('id-ID'),
+                    'Tanggal': parseWaktuToko(c.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                    'Waktu': parseWaktuToko(c.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                     'No. Referensi': c.id,
                     'Faktur Ref': refInvoice,
                     'Tipe': c.type === CashFlowType.IN ? 'MASUK' : 'KELUAR',
@@ -1709,8 +1738,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
             sheetName = "Kas Manual";
             fileNamePrefix = "Laporan_Kas_Manual";
             data = manualFlows.map(c => ({
-                'Tanggal': new Date(c.date).toLocaleDateString('id-ID'),
-                'Waktu': new Date(c.date).toLocaleTimeString('id-ID'),
+                'Tanggal': parseWaktuToko(c.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                'Waktu': parseWaktuToko(c.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                 'Unit Usaha': c.category,
                 'Keterangan': c.description,
                 'Uang Masuk': c.type === CashFlowType.IN ? c.amount : 0,
@@ -2396,7 +2425,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                     <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {startDate ? new Date(startDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="startDate"
@@ -2411,7 +2440,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                     <span className="text-slate-400">-</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {endDate ? new Date(endDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="endDate"
@@ -2423,15 +2452,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                         />
                         <Calendar size={14} className="absolute right-2 text-slate-400 pointer-events-none" />
                     </div>
-                    {(startDate || endDate) && (
-                        <button
-                            onClick={() => { setStartDate(''); setEndDate(''); }}
-                            className="p-1 text-slate-400 hover:text-slate-600 bg-slate-200 rounded ml-1"
-                            title="Reset Filter"
-                        >
-                            <RotateCcw size={14} />
-                        </button>
-                    )}
+                    <TombolRentang rentang={rentang} />
                 </div>
 
                 {/* Category Filter for Cashflow */}
@@ -2811,8 +2832,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                         <tr key={cf.id} className="hover:bg-slate-50 group">
                                                             <td className="p-4 text-slate-600">
                                                                 <div className="flex flex-col">
-                                                                    <span>{new Date(cf.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                                                                    <span className="text-xs text-slate-400">{new Date(cf.date).toLocaleTimeString('id-ID')}</span>
+                                                                    <span>{parseWaktuToko(cf.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                                                    <span className="text-xs text-slate-400">{parseWaktuToko(cf.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                                 </div>
                                                             </td>
                                                             <td className="p-4">
@@ -3438,7 +3459,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                             {selectedDebt.paymentHistory.map((ph, idx) => (
                                                 <div key={idx} className="flex justify-between text-xs text-slate-600 mb-2 border-b border-dashed border-slate-200 pb-1 last:border-0 last:pb-0 last:mb-0">
                                                     <div className="flex flex-col">
-                                                        <span className="font-semibold">{new Date(ph.date).toLocaleDateString('id-ID')} {new Date(ph.date).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                                                        <span className="font-semibold">{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })} {parseWaktuToko(ph.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })}</span>
                                                         {ph.note && <span className="text-[10px] italic text-slate-500">"{ph.note}"</span>}
                                                     </div>
                                                     <div className="text-right">
@@ -3648,7 +3669,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                     </p>
                                                     <div className="flex flex-col">
                                                         <span className="text-xs text-slate-400">{formatDate(cf.date)}</span>
-                                                        <span className="text-[10px] text-slate-300">{new Date(cf.date).toLocaleTimeString('id-ID')}</span>
+                                                        <span className="text-[10px] text-slate-300">{parseWaktuToko(cf.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                     </div>
                                                 </div>
                                                 {(!cf.referenceId || ((cf.category.includes('Pelunasan') || cf.category.includes('Cicilan')) && (currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN))) && (
@@ -3822,7 +3843,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     <div>
                                         <span className="text-slate-500 block text-xs">Waktu Transaksi</span>
                                         <span className="font-medium text-slate-900">
-                                            {formatDate(detailTransaction.date)} <span className="text-slate-400 text-xs">({new Date(detailTransaction.date).toLocaleTimeString('id-ID')})</span>
+                                            {formatDate(detailTransaction.date)} <span className="text-slate-400 text-xs">({parseWaktuToko(detailTransaction.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })})</span>
                                         </span>
                                     </div>
                                     <div>
@@ -3887,8 +3908,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                     <div key={i} className="flex justify-between border-b border-orange-200 last:border-0 pb-2">
                                                         <div>
                                                             <div className="flex gap-1 text-xs text-slate-500">
-                                                                <span>{new Date(ret.date).toLocaleDateString('id-ID')}</span>
-                                                                <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{new Date(ret.date).toLocaleTimeString('id-ID')}</span>
+                                                                <span>{parseWaktuToko(ret.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
+                                                                <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{parseWaktuToko(ret.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                             </div>
                                                             <span className="text-slate-700 block font-medium">Retur #{ret.id.substring(0, 6)}</span>
                                                             <div className="text-xs text-slate-500 mt-1">
@@ -3921,7 +3942,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                         <div className="flex justify-between items-center cursor-pointer hover:bg-blue-100 p-2 rounded transition-colors" onClick={() => setDetailTransaction(originalTx)}>
                                                             <div>
                                                                 <div className="flex gap-1 text-xs text-slate-500">
-                                                                    <span>{new Date(originalTx.date).toLocaleDateString('id-ID')}</span>
+                                                                    <span>{parseWaktuToko(originalTx.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                                 </div>
                                                                 <span className="text-slate-700 font-bold block">#{originalTx.id.substring(0, 8)}</span>
                                                                 <span className="text-xs text-slate-600">Total: {formatIDR(originalTx.totalAmount)}</span>
@@ -3947,8 +3968,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                         <div key={i} className="flex justify-between border-b border-slate-200 last:border-0 pb-1">
                                             <div>
                                                 <div className="flex gap-1 text-xs text-slate-500">
-                                                    <span>{new Date(ph.date).toLocaleDateString('id-ID')}</span>
-                                                    <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{new Date(ph.date).toLocaleTimeString('id-ID')}</span>
+                                                    <span>{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
+                                                    <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{parseWaktuToko(ph.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                 </div>
                                                 <span className="text-slate-700 block">{ph.note || 'Pembayaran'} ({ph.method})</span>
                                                 {(() => {
@@ -4148,8 +4169,8 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                         <div key={i} className="flex justify-between border-b border-orange-200 last:border-0 pb-2">
                                                             <div>
                                                                 <div className="flex gap-1 text-xs text-slate-500">
-                                                                    <span>{new Date(ret.date).toLocaleDateString('id-ID')}</span>
-                                                                    <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{new Date(ret.date).toLocaleTimeString('id-ID')}</span>
+                                                                    <span>{parseWaktuToko(ret.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
+                                                                    <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{parseWaktuToko(ret.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                                 </div>
                                                                 <span className="text-slate-700 block font-medium">Retur #{ret.id.substring(0, 6)}</span>
                                                                 <div className="text-xs text-slate-500 mt-1 italic">
@@ -4195,7 +4216,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                         <div className="flex justify-between items-center cursor-pointer hover:bg-blue-100 p-2 rounded transition-colors" onClick={() => setDetailPurchase(originalTx)}>
                                                             <div>
                                                                 <div className="flex gap-1 text-xs text-slate-500">
-                                                                    <span>{new Date(originalTx.date).toLocaleDateString('id-ID')}</span>
+                                                                    <span>{parseWaktuToko(originalTx.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                                 </div>
                                                                 <span className="text-slate-700 font-bold block">#{originalTx.id.substring(0, 8)}</span>
                                                                 <span className="text-xs text-slate-600">Total: {formatIDR(originalTx.totalAmount)}</span>
@@ -4221,7 +4242,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                         <div key={i} className="flex justify-between border-b border-slate-200 last:border-0 pb-1">
                                             <div>
                                                 <div className="flex gap-1 text-xs text-slate-500">
-                                                    <span>{new Date(ph.date).toLocaleDateString('id-ID')}</span>
+                                                    <span>{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                 </div>
                                                 <span className="text-slate-700 block">{ph.note || 'Pembayaran'} ({ph.method})</span>
                                                 {(() => {

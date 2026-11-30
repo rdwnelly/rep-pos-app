@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Product, Category, UserRole } from '../types';
-import { formatIDR, formatNumber, exportToCSV, generateSKU, compressImage, exportToExcel } from '../utils';
+import { formatIDR, formatNumber, exportToCSV, generateSKU, compressImage, exportToExcel, toCanonicalDay } from '../utils';
 import { Edit2, Trash2, Plus, X, Download, Upload, Tag, Barcode, Image as ImageIcon, Search, Printer, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, FileSpreadsheet, Package, Sparkles, Check, AlertTriangle } from 'lucide-react';
 import { BentoGrid, StatTile } from '../components/Bento';
 import { HPPCalculatorModal } from '../components/HPPCalculatorModal';
-import { CategoryReportGroup, REPORT_GROUP_LABEL, VisitorServiceType, VISITOR_SERVICE_LABEL, BATAS_STOK_MAKSIMAL } from '../types';
+import { CategoryReportGroup, REPORT_GROUP_LABEL, VisitorServiceType, VISITOR_SERVICE_LABEL, BATAS_STOK_MAKSIMAL, adalahLayananKunjungan, labelLayanan } from '../types';
 import { legacyGroupFromName, legacyVisitorServiceFromName } from '../utils/categoryMapping';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
@@ -327,7 +327,7 @@ export const Products: React.FC = () => {
       return row;
     });
 
-    exportToCSV(`produk-${new Date().toISOString().split('T')[0]}.csv`, headers, rows);
+    exportToCSV(`produk-${toCanonicalDay()}.csv`, headers, rows);
   };
 
   const handleExportExcel = () => {
@@ -1140,9 +1140,19 @@ export const Products: React.FC = () => {
                       <option key={t} value={t}>{VISITOR_SERVICE_LABEL[t]}</option>
                     ))}
                   </select>
+                  {(() => {
+                    const lama = categories.find(c => c.id === editingId)?.visitorService;
+                    return lama && !adalahLayananKunjungan(lama) && !categoryFormService ? (
+                      <p className="text-[10px] text-amber-700 mt-1 leading-snug">
+                        Dulu disetel ke <strong>{labelLayanan(lama)}</strong>, jenis yang sudah dihapus —
+                        penjualannya tidak dihitung sebagai kunjungan. Pilih Tiket Masuk atau Tarif
+                        Masuk bila unit usaha ini memang dijual per orang.
+                      </p>
+                    ) : null;
+                  })()}
                   <p className="text-[10px] text-slate-400 mt-1 leading-snug">
                     {categoryFormService
-                      ? 'Penjualan unit usaha ini memunculkan pendataan pengunjung.'
+                      ? 'Penjualan unit usaha ini memunculkan pendataan pengunjung (1 qty = 1 orang).'
                       : `Saat ini terbaca sebagai: ${
                           categoryFormName.trim() && legacyVisitorServiceFromName(categoryFormName)
                             ? VISITOR_SERVICE_LABEL[legacyVisitorServiceFromName(categoryFormName)!]
@@ -1241,7 +1251,10 @@ export const Products: React.FC = () => {
                           onClick={() => { 
                             setCategoryFormName(c.name);
                             setCategoryFormGroup(c.reportGroup || '');
-                            setCategoryFormService(c.visitorService || '');
+                            // Jenis yang sudah dihapus (Paket Tour, Sewa Kostum, …)
+                            // tidak ada di pilihan; ditampilkan sebagai bawaan,
+                            // dengan catatan di bawah pemilihnya.
+                            setCategoryFormService(adalahLayananKunjungan(c.visitorService) ? c.visitorService : '');
                             setEditingId(c.id); 
                           }} 
                           className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors ${

@@ -13,6 +13,7 @@ import {
   orderBy,
   increment,
   where,
+  documentId,
   onSnapshot,
   limit,
   deleteField,
@@ -21,7 +22,8 @@ import {
   type QueryConstraint,
 } from "firebase/firestore";
 import { db } from "../src/lib/firebase";
-import { dayRangeBounds, dayWindow } from "../utils";
+import { dayRangeBounds, dayWindow, waktuMs, tanpaGambarItem } from "../utils";
+import { gabungUnik, rujukanHilang } from "../utils/gabungData";
 import { queueWrite } from "./syncStatus";
 import {
   BankAccount,
@@ -233,6 +235,43 @@ const saveEntityBulk = async <T extends { id?: string }>(
  * Firestore membandingkan string mentah — data berformat campur
  * membuat hasil query salah tanpa memunculkan error sama sekali.
  */
+/**
+ * Syarat rentang tanggal yang TERBUKA di kedua ujung: ujung yang kosong
+ * berarti tanpa batas di sisi itu, dan keduanya kosong berarti seluruh
+ * koleksi — pilihan "Semua" yang sengaja diambil pengguna.
+ *
+ * Diberi bantalan ±1 hari. Firestore membandingkan string `date` apa
+ * adanya, sementara layar memotong menurut hari yang DIURAI dari tanggal
+ * itu (dan tidak semua layar memakai zona waktu yang sama). Dokumen lama
+ * berformat ISO UTC bisa jatuh ke hari berbeda menurut kedua cara itu.
+ * Bantalan membuat kueri selalu mengambil sedikit LEBIH banyak, lalu
+ * saringan tanggal milik layar tetap menjadi pemotong yang tepat.
+ */
+const syaratRentang = (dari?: string, sampai?: string): QueryConstraint[] => {
+  const syarat: QueryConstraint[] = [];
+  if (dari) syarat.push(where("date", ">=", dayWindow(dari, 1).dari));
+  if (sampai) syarat.push(where("date", "<=", `${dayWindow(sampai, 1).sampai}T23:59:59.999Z`));
+  return syarat;
+};
+
+/** Batas nilai pada satu kueri `in` di Firestore. */
+const UKURAN_IN = 30;
+
+/**
+ * Ambil dokumen menurut daftar id, dipecah per 30 (batas kueri `in`).
+ * Tanpa orderBy, supaya cukup memakai indeks bawaan id dokumen.
+ */
+const ambilMenurutId = async <T>(name: string, ids: string[]): Promise<T[]> => {
+  const unik = [...new Set(ids.filter(Boolean))];
+  if (unik.length === 0) return [];
+  const potongan: string[][] = [];
+  for (let i = 0; i < unik.length; i += UKURAN_IN) potongan.push(unik.slice(i, i + UKURAN_IN));
+  const hasil = await Promise.all(
+    potongan.map((ids) => runQuery<T>(name, [where(documentId(), "in", ids)])),
+  );
+  return hasil.flat();
+};
+
 const queryTransactions = async (
   filters: QueryConstraint[] = [],
 ): Promise<Transaction[]> =>
@@ -261,7 +300,7 @@ const applyTransactionStock = async (
     id: txRef.id,
     type: transaction.type || TransactionType.SALE,
   };
-  batch.set(txRef, cleanUndefined(savedTx), { merge: true });
+  batch.set(txRef, cleanUndefined(tanpaGambarItem(savedTx)), { merge: true });
 
   transaction.items.forEach((item) => {
     const productRef = doc(collectionRef("products"), item.id);
@@ -333,13 +372,13 @@ export const FirestoreService = {
    */
   saveOpenBill: async (bill: OpenBill) =>
     queueWrite(
-      saveEntity<OpenBill>("open_bills", bill),
+      saveEntity<OpenBill>("open_bills", tanpaGambarItem(bill)),
       `Open bill ${bill.billNumber || bill.id}`,
     ),
 
   saveOpenBillsBulk: async (bills: OpenBill[]) =>
     queueWrite(
-      saveEntityBulk<OpenBill>("open_bills", bills),
+      saveEntityBulk<OpenBill>("open_bills", bills.map(tanpaGambarItem)),
       `Pemindahan ${bills.length} open bill`,
     ),
 
@@ -452,6 +491,108 @@ export const FirestoreService = {
   getTransactionsByCustomer: async (customerId: string): Promise<Transaction[]> =>
     queryTransactions([where("customerId", "==", customerId)]),
 
+  /** Transaksi dalam rentang terbuka (lihat syaratRentang). */
+  getTransactionsDalamRentang: async (dari?: string, sampai?: string): Promise<Transaction[]> =>
+    queryTransactions(syaratRentang(dari, sampai)),
+
+  getPurchasesDalamRentang: async (dari?: string, sampai?: string): Promise<Purchase[]> =>
+    runQuery<Purchase>("purchases", [...syaratRentang(dari, sampai), orderBy("date", "desc")]),
+
+  getCashFlowDalamRentang: async (dari?: string, sampai?: string): Promise<CashFlow[]> =>
+    runQuery<CashFlow>("cashflow", [...syaratRentang(dari, sampai), orderBy("date", "desc")]),
+
+  getTransactionsByIds: async (ids: string[]): Promise<Transaction[]> =>
+    ambilMenurutId<Transaction>("transactions", ids),
+
+  getPurchasesByIds: async (ids: string[]): Promise<Purchase[]> =>
+    ambilMenurutId<Purchase>("purchases", ids),
+
+  /**
+   * SELURUH retur, tanpa batas tanggal.
+   *
+   * Satu-satunya pengecualian yang sengaja tidak dibatasi, dan alasannya
+   * bukan tampilan: jumlah yang boleh diretur dihitung dari retur-retur
+   * sebelumnya atas transaksi yang sama. Kalau retur lama tidak termuat,
+   * retur berikutnya bisa melebihi jumlah yang dijual — stok bertambah
+   * dan uang dikembalikan dua kali, tanpa satu pun peringatan.
+   *
+   * Biayanya kecil: retur hanya sebagian kecil dari penjualan. Tanpa
+   * orderBy, supaya cukup memakai indeks satu-field bawaan.
+   */
+  getSemuaReturTransaksi: async (): Promise<Transaction[]> =>
+    runQuery<Transaction>("transactions", [where("type", "==", "RETURN")]),
+
+  getSemuaReturPembelian: async (): Promise<Purchase[]> =>
+    runQuery<Purchase>("purchases", [where("type", "==", "RETURN")]),
+
+  /**
+   * Data untuk layar riwayat, dimuat per rentang tanggal tanpa memotong
+   * hal-hal yang melintasi rentang. Lihat utils/gabungData.ts.
+   *
+   *   utang     — sertakan piutang & utang yang belum lunas (semua waktu)
+   *   pembelian — muat pembelian
+   *   kas       — muat arus kas
+   *
+   * Hasilnya SUPERSET dari rentang: dokumen di luar rentang ikut masuk
+   * karena belum lunas, karena retur, atau karena dirujuk. Layar tetap
+   * menerapkan saringan tanggalnya sendiri pada daftar riwayat, jadi
+   * dokumen tambahan itu tidak muncul di daftar — ia hanya tersedia
+   * untuk pencarian silang dan untuk tab Piutang/Utang.
+   */
+  getDataRentang: async (
+    dari: string | undefined,
+    sampai: string | undefined,
+    opsi: { utang?: boolean; pembelian?: boolean; kas?: boolean } = {},
+  ): Promise<{ transactions: Transaction[]; purchases: Purchase[]; cashFlows: CashFlow[] }> => {
+    const semua = !dari && !sampai;
+    const kosong = Promise.resolve([] as never[]);
+
+    const [txRentang, purRentang, kas, txUtang, purUtang, txRetur, purRetur] = await Promise.all([
+      queryTransactions(syaratRentang(dari, sampai)),
+      opsi.pembelian
+        ? runQuery<Purchase>("purchases", [...syaratRentang(dari, sampai), orderBy("date", "desc")])
+        : kosong,
+      opsi.kas
+        ? runQuery<CashFlow>("cashflow", [...syaratRentang(dari, sampai), orderBy("date", "desc")])
+        : kosong,
+      // Saat "Semua", rentangnya sudah memuat segalanya — kueri tambahan
+      // hanya akan membaca ulang dokumen yang sama.
+      opsi.utang && !semua
+        ? queryTransactions([where("paymentStatus", "in", ["SEBAGIAN", "BELUM_LUNAS"])])
+        : kosong,
+      opsi.utang && opsi.pembelian && !semua
+        ? runQuery<Purchase>("purchases", [where("paymentStatus", "in", ["SEBAGIAN", "BELUM_LUNAS"])])
+        : kosong,
+      !semua
+        ? runQuery<Transaction>("transactions", [where("type", "==", "RETURN")])
+        : kosong,
+      opsi.pembelian && !semua
+        ? runQuery<Purchase>("purchases", [where("type", "==", "RETURN")])
+        : kosong,
+    ]);
+
+    let transactions = gabungUnik<Transaction>(txRentang, txUtang, txRetur);
+    let purchases = gabungUnik<Purchase>(purRentang, purUtang, purRetur);
+
+    // Rujukan silang, paling banyak dua lompatan: arus kas → retur →
+    // transaksi asalnya. Layar Keuangan menelusuri persis sedalam itu.
+    const sudahDicoba = new Set<string>();
+    for (let lompatan = 0; lompatan < 2 && !semua; lompatan++) {
+      const { idTransaksi, idPembelian } = rujukanHilang(transactions, purchases, kas, sudahDicoba);
+      if (idTransaksi.length === 0 && idPembelian.length === 0) break;
+      [...idTransaksi, ...idPembelian].forEach((id) => sudahDicoba.add(id));
+
+      const [tambahTx, tambahPur] = await Promise.all([
+        ambilMenurutId<Transaction>("transactions", idTransaksi),
+        opsi.pembelian ? ambilMenurutId<Purchase>("purchases", idPembelian) : kosong,
+      ]);
+      transactions = gabungUnik(transactions, tambahTx);
+      purchases = gabungUnik(purchases, tambahPur);
+    }
+
+    return { transactions, purchases, cashFlows: kas };
+  },
+
   getCashFlowByDateRange: async (
     startDay: string,
     endDay: string,
@@ -499,7 +640,8 @@ export const FirestoreService = {
       type: transaction.type || TransactionType.SALE,
       createdAt: transaction.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      items: Array.isArray(transaction.items) ? transaction.items : [],
+      // Tanpa gambar produk — lihat tanpaGambarItem di utils.ts.
+      items: Array.isArray(transaction.items) ? tanpaGambarItem(transaction).items as Transaction['items'] : [],
       paymentHistory:
         transaction.paymentHistory ??
         (transaction.amountPaid > 0
@@ -540,8 +682,10 @@ export const FirestoreService = {
     );
     return txData;
   },
+  // Array `items` diganti utuh pada set+merge, jadi pelunasan dan retur
+  // atas transaksi lama sekaligus membuang gambar yang dulu ikut tersalin.
   updateTransaction: async (transaction: Transaction) =>
-    saveEntity<Transaction>("transactions", transaction),
+    saveEntity<Transaction>("transactions", tanpaGambarItem(transaction)),
 
   /**
    * Menambah pesanan pada transaksi yang sudah tersimpan (Add-on / Reopen).
@@ -568,7 +712,11 @@ export const FirestoreService = {
     const txRef = doc(collectionRef("transactions"), transaction.id);
     const batch = writeBatch(db);
 
-    batch.set(txRef, cleanUndefined({ ...transaction, updatedAt: new Date().toISOString() }), { merge: true });
+    batch.set(
+      txRef,
+      cleanUndefined(tanpaGambarItem({ ...transaction, updatedAt: new Date().toISOString() })),
+      { merge: true },
+    );
 
     tambahan.forEach(({ id, qty }) => {
       const jumlah = Number(qty) || 0;
@@ -861,8 +1009,10 @@ export const FirestoreService = {
     try {
       const list = await getCollection<any>("berita_acara_archives");
       return list.sort((a, b) => {
-        const timeA = new Date(a.date || a.createdAt || 0).getTime() || Number(a.createdAt) || 0;
-        const timeB = new Date(b.date || b.createdAt || 0).getTime() || Number(b.createdAt) || 0;
+        // Diurai sebagai waktu toko: arsip lama berformat kanonik tanpa zona
+        // terurut salah bila dicampur arsip ber-ISO di perangkat non-WIT.
+        const timeA = waktuMs(a.date || a.createdAt) || Number(a.createdAt) || 0;
+        const timeB = waktuMs(b.date || b.createdAt) || Number(b.createdAt) || 0;
         return timeB - timeA;
       });
     } catch (e) {
@@ -968,12 +1118,20 @@ export const FirestoreService = {
     ]);
   },
 
+  /*
+   * Ketiganya lewat queueWrite. Dulu `await setDoc` biasa: saat sinyal
+   * putus, janji itu tidak pernah selesai — form pengunjung di kasir
+   * berputar "Menyimpan..." selamanya, dan tombol Lengkapi di layar Data
+   * Pengunjung berhenti di hari pertama. Padahal datanya sudah aman di
+   * antrean lokal Firestore dan akan terkirim sendiri. Saat online,
+   * penolakan aturan tetap sampai ke pemanggil seperti biasa.
+   */
   saveVisitorLog: async (log: VisitorLog) =>
-    saveEntity<VisitorLog>("visitor_logs", log),
+    queueWrite(saveEntity<VisitorLog>("visitor_logs", log), `Data pengunjung ${log.date}`),
   updateVisitorLog: async (log: VisitorLog) =>
-    saveEntity<VisitorLog>("visitor_logs", log),
+    queueWrite(saveEntity<VisitorLog>("visitor_logs", log), `Data pengunjung ${log.date}`),
   deleteVisitorLog: async (id: string) =>
-    deleteDoc(doc(collectionRef("visitor_logs"), id)),
+    queueWrite(deleteDoc(doc(collectionRef("visitor_logs"), id)), `Hapus data pengunjung ${id}`),
 
   getTravelCommissions: async (): Promise<TravelBookingCommission[]> =>
     getCollectionOrdered<TravelBookingCommission>("travel_commissions", "departureDate", "desc"),

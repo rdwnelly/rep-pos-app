@@ -3,6 +3,7 @@ import {
   CategoryReportGroup,
   REPORT_GROUP_LABEL,
   VisitorServiceType,
+  adalahLayananKunjungan,
 } from '../types';
 
 /**
@@ -74,21 +75,64 @@ export const resolveReportGroup = (catName: string, categories?: Category[]): Ca
   return legacyGroupFromName(catName) ?? CategoryReportGroup.LAINNYA;
 };
 
+/**
+ * Kata yang menandakan sebuah produk atau unit usaha BUKAN tiket masuk,
+ * walau diletakkan di unit usaha tiket.
+ *
+ * Paket Tour / Edukasi dan Sewa Kostum sudah dihapus dari pendataan
+ * kunjungan, tapi pengenalannya TIDAK boleh ikut dihapus. Dulu kostum
+ * dikenali sebagai jenis tersendiri justru supaya tidak terbaca sebagai
+ * tiket: produk "Sewa Kostum" yang dititipkan di unit usaha "Taman Etnik"
+ * akan mewarisi jenis unit usahanya, dan 3 tiket + 3 kostum terhitung
+ * 6 pengunjung padahal orangnya tiga. Kini kata-kata ini mengembalikan
+ * "bukan kunjungan", bukan jenis layanan.
+ */
+const BUKAN_MASUK = [
+  'kostum',
+  'paket', 'tour', 'edukasi', 'sopendo', 'saswar',
+  'homestay', 'penginapan', 'kamar',
+];
+
+export const bukanLayananMasuk = (nama: string): boolean => {
+  const n = (nama || '').toLowerCase();
+  return BUKAN_MASUK.some((k) => n.includes(k));
+};
+
+/**
+ * Nama yang SECARA EKSPLISIT menyebut tarif/tiket masuk. Nama sejelas
+ * ini tidak mungkin salah baca, jadi dihitung di unit usaha mana pun —
+ * petugas tidak perlu menyetel unit usahanya lebih dulu.
+ */
+const layananMasukEksplisit = (nama: string): VisitorServiceType | null => {
+  const n = (nama || '').toLowerCase();
+  if (n.includes('tarif masuk')) return VisitorServiceType.TARIF_MASUK;
+  if (n.includes('tiket masuk')) return VisitorServiceType.TIKET_MASUK;
+  return null;
+};
+
 /** Pencocokan nama warisan untuk layanan kunjungan. */
 export const legacyVisitorServiceFromName = (catName: string): VisitorServiceType | null => {
   const cat = (catName || '').toLowerCase();
-  // Kostum didahulukan: unit usahanya kadang memuat kata "taman", yang
-  // kalau diperiksa belakangan akan terbaca sebagai tiket masuk.
-  if (cat.includes('kostum')) return VisitorServiceType.SEWA_KOSTUM;
-  if (cat.includes('homestay') || cat.includes('penginapan') || cat.includes('kamar')) return VisitorServiceType.HOMESTAY;
-  if (cat.includes('paket') || cat.includes('sopendo') || cat.includes('saswar') || cat.includes('edukasi') || cat.includes('tour')) return VisitorServiceType.PAKET_TOUR;
+  if (bukanLayananMasuk(cat)) return null;
+  // "tarif" diperiksa lebih dulu: "Tarif Masuk" juga memuat kata "masuk".
+  if (cat.includes('tarif')) return VisitorServiceType.TARIF_MASUK;
   if (cat.includes('tiket') || cat.includes('taman') || cat.includes('masuk')) return VisitorServiceType.TIKET_MASUK;
   return null;
 };
 
 /**
- * Jenis layanan kunjungan untuk sebuah unit usaha, atau null bila
- * penjualannya tidak menandakan ada tamu berkunjung.
+ * Jenis layanan kunjungan untuk sebuah item, atau null bila penjualannya
+ * tidak dihitung sebagai pengunjung.
+ *
+ * Yang dihitung hanya Tiket Masuk dan Tarif Masuk, dan keduanya diinput
+ * sesuai jumlah orang. Urutan pemeriksaannya disengaja:
+ *
+ *   1. unit usaha yang SENGAJA disetel "bukan kunjungan" → tidak dihitung
+ *   2. produk kostum / paket / homestay → tidak dihitung, di unit usaha
+ *      mana pun
+ *   3. produk bernama "tarif masuk" / "tiket masuk" → dihitung, di unit
+ *      usaha mana pun
+ *   4. selebihnya mengikuti unit usahanya
  */
 export const resolveVisitorService = (
   catName: string,
@@ -97,29 +141,31 @@ export const resolveVisitorService = (
 ): VisitorServiceType | null => {
   const found = findCategory(catName, categories);
 
+  // 1. Pengaturan admin yang eksplisit menang atas tebakan nama.
+  if (found && 'visitorService' in found && !found.visitorService) return null;
+
+  // 2.
+  if (itemName && bukanLayananMasuk(itemName)) return null;
+
+  // 3.
+  const eksplisit = layananMasukEksplisit(itemName || '');
+  if (eksplisit) return eksplisit;
+
+  // 4. Unit usaha yang disetel ke jenis yang sudah dihapus (mis. Paket
+  //    Tour) diperlakukan sebagai bukan kunjungan.
   let dariKategori: VisitorServiceType | null;
   if (found && found.visitorService) {
-    dariKategori = found.visitorService;
-  } else if (found && 'visitorService' in found) {
-    // Unit usaha yang sudah disetel tetapi sengaja dikosongkan jenis
-    // layanannya tidak boleh jatuh ke tebakan nama.
-    dariKategori = null;
+    dariKategori = adalahLayananKunjungan(found.visitorService) ? found.visitorService : null;
   } else {
     dariKategori = legacyVisitorServiceFromName(catName);
   }
 
-  // Unit usaha yang bukan layanan kunjungan berhenti di sini. Nama produk
-  // TIDAK boleh memunculkan layanan dari ketiadaan: menu "Paket Nasi
-  // Goreng" di unit usaha Kafe & Resto bukan paket wisata.
+  // Nama produk TIDAK boleh memunculkan layanan dari ketiadaan: menu
+  // "Paket Nasi Goreng" di unit usaha Kafe & Resto bukan kunjungan.
   if (!dariKategori) return null;
 
-  // Bila unit usahanya memang layanan kunjungan, nama produk dipakai untuk
-  // MEMPERTAJAM jenisnya. Satu baris bernama "Sewa Kostum" adalah sewa
-  // kostum, di unit usaha mana pun ia diletakkan.
-  //
-  // Tanpa ini, produk kostum yang dititipkan ke unit usaha "Taman Etnik"
-  // terbaca sebagai tiket masuk — sehingga 3 tiket + 3 kostum dihitung
-  // 6 pengunjung, padahal orangnya tiga.
+  // Di unit usaha kunjungan, nama produk mempertajam jenisnya: "Tarif
+  // Dewasa" di unit usaha Taman Etnik adalah tarif masuk, bukan tiket.
   if (itemName) {
     const dariNama = legacyVisitorServiceFromName(itemName);
     if (dariNama) return dariNama;

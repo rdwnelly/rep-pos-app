@@ -6,7 +6,7 @@ import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { StorageService, notifyListeners } from "../../../services/storage";
 import { syncBeritaAcaraExpensesToCashFlow } from "../../../services/beritaAcaraExpenseSync";
 import { CashFlowType, PaymentMethod, TransactionType } from "../../../types";
-import { formatIDR, formatNumber, dayWindow } from "../../../utils";
+import { formatIDR, formatNumber, dayWindow, hariToko, parseWaktuToko, toCanonicalDay, STORE_TIME_ZONE } from "../../../utils";
 import { resolveReportRowName } from "../../../utils/categoryMapping";
 import { StatTile } from "../../../components/Bento";
 import {
@@ -103,37 +103,26 @@ const mapCategoryToSection = (cat) => {
     return `VI. URAIAN PENGELUARAN (${cleaned})`;
 };
 
-// Date Matching Helper (Timezone-safe & format-safe)
+/**
+ * Apakah transaksi ini milik hari toko `targetDate` ("YYYY-MM-DD", WIT).
+ *
+ * Inilah yang menentukan transaksi mana yang masuk Berita Acara — laporan
+ * setoran kas harian. Versi lamanya dua kali salah, keduanya tanpa suara:
+ *
+ *   - mencocokkan AWALAN string: "2026-10-31T20:00:00Z" (transaksi lama
+ *     berformat ISO UTC) cocok dengan 31 Oktober, padahal itu 1 November
+ *     pukul 05:00 WIT;
+ *   - selebihnya membaca jam PERANGKAT lewat getDate(): Berita Acara yang
+ *     dibuka dari laptop ber-WIB menggeser batas hari dua jam.
+ *
+ * hariToko() menangani string kanonik, ISO, Date, dan Timestamp Firestore
+ * (termasuk yang sudah diserialisasi) dengan satu aturan yang sama.
+ */
 const isTransactionOnDate = (t, targetDate) => {
     if (!t || !targetDate) return false;
     const dateVal = t.date || t.createdAt;
     if (!dateVal) return false;
-
-    if (typeof dateVal === 'string') {
-        const cleanStr = dateVal.trim();
-        // Exact prefix match: "2026-09-07" matches "2026-09-07 14:30:00" or "2026-09-07T14:30:00" or "2026-09-07"
-        if (cleanStr.startsWith(targetDate)) return true;
-
-        const parsed = new Date(cleanStr.includes('T') ? cleanStr : cleanStr.replace(' ', 'T'));
-        if (!isNaN(parsed.getTime())) {
-            const y = parsed.getFullYear();
-            const m = String(parsed.getMonth() + 1).padStart(2, '0');
-            const d = String(parsed.getDate()).padStart(2, '0');
-            if (`${y}-${m}-${d}` === targetDate) return true;
-        }
-    } else if (dateVal instanceof Date && !isNaN(dateVal.getTime())) {
-        const y = dateVal.getFullYear();
-        const m = String(dateVal.getMonth() + 1).padStart(2, '0');
-        const d = String(dateVal.getDate()).padStart(2, '0');
-        if (`${y}-${m}-${d}` === targetDate) return true;
-    } else if (typeof dateVal === 'object' && dateVal.seconds) {
-        const parsed = new Date(dateVal.seconds * 1000);
-        const y = parsed.getFullYear();
-        const m = String(parsed.getMonth() + 1).padStart(2, '0');
-        const d = String(parsed.getDate()).padStart(2, '0');
-        if (`${y}-${m}-${d}` === targetDate) return true;
-    }
-    return false;
+    return hariToko(dateVal) === targetDate;
 };
 
 // Pure function to calculate Sales Rows from live transactions
@@ -271,16 +260,18 @@ const calculateSalesRowsForDate = (allTransactions, targetDate, salesCategories 
 const formatPeriodeFromDate = (dateStr) => {
     if (!dateStr) return "";
     try {
-        const d = new Date(dateStr + "T00:00:00");
+        const d = parseWaktuToko(dateStr);
         if (isNaN(d.getTime())) return dateStr;
-        return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+        return d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' });
     } catch {
         return dateStr;
     }
 };
 
 export default function BeritaAcaraPage() {
-    const [tanggal, setTanggal] = useState(new Date().toISOString().split("T")[0]);
+    // Hari ini menurut WIT. Dulu toISOString() — hari UTC — sehingga Berita
+    // Acara yang dibuka sebelum pukul 09:00 WIT terbuka di tanggal KEMARIN.
+    const [tanggal, setTanggal] = useState(() => toCanonicalDay());
     // Periode otomatis mengikuti Tanggal Laporan yang dipilih
     const periode = useMemo(() => formatPeriodeFromDate(tanggal), [tanggal]);
     const [kasir, setKasir] = useState("");
@@ -350,7 +341,7 @@ export default function BeritaAcaraPage() {
     const [isSyncing, setIsSyncing] = useState(false);
     const [syncFeedback, setSyncFeedback] = useState(null);
     const [lastSyncedTime, setLastSyncedTime] = useState(() =>
-        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit' })
     );
 
     // Sync state for selected archive
@@ -579,29 +570,8 @@ export default function BeritaAcaraPage() {
 
             const dateVal = c.date || c.createdAt;
             if (!dateVal) return false;
-            if (typeof dateVal === 'string') {
-                const cleanStr = dateVal.trim();
-                if (cleanStr.startsWith(targetDate)) return true;
-                const parsed = new Date(cleanStr.includes('T') ? cleanStr : cleanStr.replace(' ', 'T'));
-                if (!isNaN(parsed.getTime())) {
-                    const y = parsed.getFullYear();
-                    const m = String(parsed.getMonth() + 1).padStart(2, '0');
-                    const d = String(parsed.getDate()).padStart(2, '0');
-                    return `${y}-${m}-${d}` === targetDate;
-                }
-            } else if (dateVal instanceof Date && !isNaN(dateVal.getTime())) {
-                const y = dateVal.getFullYear();
-                const m = String(dateVal.getMonth() + 1).padStart(2, '0');
-                const d = String(dateVal.getDate()).padStart(2, '0');
-                return `${y}-${m}-${d}` === targetDate;
-            } else if (typeof dateVal === 'object' && dateVal.seconds) {
-                const parsed = new Date(dateVal.seconds * 1000);
-                const y = parsed.getFullYear();
-                const m = String(parsed.getMonth() + 1).padStart(2, '0');
-                const d = String(parsed.getDate()).padStart(2, '0');
-                return `${y}-${m}-${d}` === targetDate;
-            }
-            return false;
+            // Aturan yang sama dengan isTransactionOnDate — lihat catatannya.
+            return hariToko(dateVal) === targetDate;
         });
     };
 
@@ -1056,11 +1026,11 @@ export default function BeritaAcaraPage() {
                 console.error("Draft update error:", e);
             }
 
-            const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const nowStr = new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit' });
             setLastSyncedTime(nowStr);
 
             if (!silent) {
-                const dateFmt = new Date(tanggal).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+                const dateFmt = parseWaktuToko(tanggal).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' });
                 if (calculation.matchingTxCount === 0 && matchingExpenses.length === 0) {
                     setSyncFeedback({
                         type: 'info',
@@ -1093,7 +1063,7 @@ export default function BeritaAcaraPage() {
                 type: 'error',
                 title: 'Gagal Menyinkronkan Data',
                 message: 'Terjadi kesalahan saat memuat data dari database: ' + (err.message || err),
-                time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                time: new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit' })
             });
         } finally {
             setIsSyncing(false);
@@ -1164,8 +1134,8 @@ export default function BeritaAcaraPage() {
             // 8. Update local viewingArchive state
             setViewingArchive(updatedArchive);
 
-            const nowStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            const dateFmt = new Date(archDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+            const nowStr = new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const dateFmt = parseWaktuToko(archDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' });
 
             setArchiveSyncFeedback({
                 type: 'success',
@@ -1181,7 +1151,7 @@ export default function BeritaAcaraPage() {
                 type: 'error',
                 title: 'Gagal Menyinkronkan Data POS Arsip',
                 message: 'Terjadi kesalahan saat menyinkronkan data: ' + (err.message || err),
-                time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                time: new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit' })
             });
         } finally {
             setIsSyncingArchive(false);
@@ -3244,7 +3214,7 @@ export default function BeritaAcaraPage() {
                                                 <td className="p-3.5 font-semibold text-slate-800 whitespace-nowrap">
                                                     <div className="flex items-center gap-1.5">
                                                         <Calendar size={13} className="text-amber-600 shrink-0" />
-                                                        <span>{new Date(arch.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                                                        <span>{parseWaktuToko(arch.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' })}</span>
                                                     </div>
                                                 </td>
                                                 <td className="p-3.5">
@@ -3340,7 +3310,7 @@ export default function BeritaAcaraPage() {
                                 <div className="flex flex-wrap items-center gap-2.5 mt-2 text-xs text-slate-600 font-medium">
                                     <span className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                                         <Calendar size={13} className="text-amber-600" />
-                                        <strong>Tanggal:</strong> {new Date(viewingArchive.date).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                                        <strong>Tanggal:</strong> {parseWaktuToko(viewingArchive.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                                     </span>
                                     <span className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                                         <User size={13} className="text-blue-600" />

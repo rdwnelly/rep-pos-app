@@ -13,7 +13,7 @@ import {
   StoreSettings, TransactionType, TravelBookingCommission,
   CommissionMethod, CommissionStatus
 } from '../types';
-import { formatIDR, formatNumber, generateId, formatDate, toMySQLDate } from '../utils';
+import { formatIDR, formatNumber, generateId, formatDate, toMySQLDate, parseWaktuToko, toCanonicalDate, hariToko, STORE_TIME_ZONE, bagianWaktuToko } from '../utils';
 import { periksaBon } from '../utils/batasBon';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -26,20 +26,21 @@ interface BackdateEntryProps {
   currentUser: { uid?: string; id?: string; email: string | null; role: string; name?: string; username?: string };
 }
 
-const toDatetimeLocal = (date: Date) => {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
+/**
+ * Nilai untuk <input type="datetime-local">, dalam WIT.
+ *
+ * Dulu disusun dari getHours()/getDate() — jam PERANGKAT. Pasangannya,
+ * parseSafeDateTime, juga membaca jam perangkat, lalu toCanonicalDate
+ * menyimpannya dalam WIT. Hasilnya: admin di laptop ber-WIB yang
+ * mengetik 14:30 menyimpan transaksi pukul 16:30 WIT. Kini input ini
+ * selalu berarti jam toko.
+ */
+const toDatetimeLocal = (date: Date) => toCanonicalDate(date).slice(0, 16).replace(' ', 'T');
 
+/** Urai nilai datetime-local sebagai jam TOKO (WIT), bukan jam perangkat. */
 const parseSafeDateTime = (dtStr: string): Date => {
   if (!dtStr) return new Date();
-  if (dtStr.includes('T')) {
-    const [datePart, timePart] = dtStr.split('T');
-    const [year, month, day] = (datePart || '').split('-').map(Number);
-    const [hours, minutes, seconds] = (timePart || '00:00').split(':').map(Number);
-    return new Date(year, (month || 1) - 1, day || 1, hours || 0, minutes || 0, seconds || 0);
-  }
-  const d = new Date(dtStr);
+  const d = parseWaktuToko(dtStr);
   return isNaN(d.getTime()) ? new Date() : d;
 };
 
@@ -448,9 +449,11 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
     const pad = (n: number) => String(n).padStart(2, '0');
     const backdateParsed = parseSafeDateTime(backdateTime);
     const txDate = toMySQLDate(backdateParsed);
-    const invDay = pad(backdateParsed.getDate());
-    const invMonth = pad(backdateParsed.getMonth() + 1);
-    const invYear = String(backdateParsed.getFullYear()).slice(-2);
+    // Tanggal pada nomor faktur susulan = tanggal toko transaksinya.
+    const tglFaktur = bagianWaktuToko(backdateParsed);
+    const invDay = pad(tglFaktur.tanggal);
+    const invMonth = pad(tglFaktur.bulan + 1);
+    const invYear = String(tglFaktur.tahun).slice(-2);
     const invoicePrefix = `SUSULAN-${invDay}${invMonth}${invYear}`;
 
     const cashierId = currentUser?.id || currentUser?.uid || 'admin';
@@ -542,7 +545,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
             touristName: customerName || 'Wisatawan Susulan',
             paxCount: 1,
             tourPackage: `Penjualan Susulan (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
-            departureDate: backdateParsed.toISOString().split('T')[0],
+            departureDate: hariToko(backdateParsed),
             totalSales: totalAmount,
             commissionMethod: commMethod,
             commissionRate: commRate,
@@ -602,7 +605,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
         <div className="flex items-center gap-2 shrink-0 text-xs">
           <div className="hidden md:flex items-center gap-1.5 bg-black/20 backdrop-blur-xs px-2.5 py-1 rounded-xl border border-white/20 text-[11px] font-semibold">
             <CalendarClock size={13} className="text-amber-200" />
-            <span>Waktu: {backdateTime ? new Date(backdateTime).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}</span>
+            <span>Waktu: {backdateTime ? parseWaktuToko(backdateTime).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}</span>
           </div>
         </div>
       </div>
@@ -1068,7 +1071,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
 
               {/* Audit Badge */}
               <div className="mb-3 p-2 bg-orange-100/70 border border-orange-200 rounded-xl text-[10px] text-orange-800 space-y-0.5 shrink-0">
-                <div className="font-bold flex items-center gap-1"><CalendarClock size={11} /> Waktu Tx: {new Date(backdateTime).toLocaleString('id-ID')}</div>
+                <div className="font-bold flex items-center gap-1"><CalendarClock size={11} /> Waktu Tx: {parseWaktuToko(backdateTime).toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</div>
                 <div className="truncate"><span className="font-semibold">Alasan:</span> {manualReason}</div>
               </div>
 

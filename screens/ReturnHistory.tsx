@@ -1,11 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useRentangTanggal } from '../hooks/useRentangTanggal';
+import { TombolRentang } from '../components/TombolRentang';
 import { createPortal } from 'react-dom';
 import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT } from '../utils/printHelpers';
-import { ApiService } from '../services/api';
+import { StorageService } from '../services/storage';
+import { useData } from '../hooks/useData';
 import { Transaction, Purchase, User, TransactionType, PurchaseType } from '../types';
 import { Loading } from '../components/Loading';
 import { Undo2, Search, Calendar, Package, ShoppingCart, Printer, FileSpreadsheet, Download, Filter, RotateCcw, X, Eye, FileText, ArrowRightLeft, DollarSign, Tag } from 'lucide-react';
-import { formatIDR, formatDate, exportToCSV, exportToExcel } from '../utils';
+import { formatIDR, formatDate, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 
 interface ReturnHistoryProps {
     currentUser: User;
@@ -13,36 +16,44 @@ interface ReturnHistoryProps {
 
 export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => {
     const [activeTab, setActiveTab] = useState<'sales' | 'purchases'>('sales');
-    const [salesReturns, setSalesReturns] = useState<Transaction[]>([]);
-    const [purchaseReturns, setPurchaseReturns] = useState<Purchase[]>([]);
-    const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
+    const rentang = useRentangTanggal();
+    const { startDate, setStartDate, endDate, setEndDate } = rentang;
 
     // Detail Modal State
     const [selectedReturnItem, setSelectedReturnItem] = useState<Transaction | Purchase | null>(null);
 
-    useEffect(() => {
-        fetchData();
-    }, []);
+    /*
+     * Dimuat per rentang lewat useData, bukan useEffect + fetchData.
+     *
+     * Sebelumnya layar ini mengunduh SELURUH transaksi dan SELURUH
+     * pembelian sekali saat dibuka. Sekarang yang diunduh rentangnya,
+     * ditambah seluruh dokumen retur (getDataRentang menyertakannya),
+     * jadi retur atas transaksi lama tetap tampil bila tanggal returnya
+     * masuk rentang.
+     *
+     * useData juga menyelesaikan satu hal yang dulu tidak tertangani:
+     * kalau rentang diganti dua kali dengan cepat, hasil kueri pertama
+     * yang datang belakangan tidak menimpa hasil kueri kedua.
+     */
+    const data = useData(
+        () => StorageService.getDataRentang(startDate, endDate, { pembelian: true }),
+        [startDate, endDate],
+        ['transactions', 'purchases'],
+    );
+    const loading = data === undefined;
 
-    const fetchData = async () => {
-        try {
-            setLoading(true);
-            const [transactions, purchases] = await Promise.all([
-                ApiService.getTransactions(),
-                ApiService.getPurchases()
-            ]);
-
-            setSalesReturns(transactions.filter(t => t.type === TransactionType.RETURN || t.isReturned || Boolean(t.returnNote && t.returnNote.trim())));
-            setPurchaseReturns(purchases.filter(p => p.type === PurchaseType.RETURN || (p as any).isReturned || Boolean(p.returnNote && p.returnNote.trim())));
-        } catch (error) {
-            console.error("Error fetching return history:", error);
-        } finally {
-            setLoading(false);
-        }
-    };
+    const salesReturns = useMemo(
+        () => (data?.transactions ?? []).filter(t =>
+            t.type === TransactionType.RETURN || t.isReturned || Boolean(t.returnNote && t.returnNote.trim())),
+        [data],
+    );
+    const purchaseReturns = useMemo(
+        () => (data?.purchases ?? []).filter(p =>
+            p.type === PurchaseType.RETURN || (p as any).isReturned || Boolean(p.returnNote && p.returnNote.trim())),
+        [data],
+    );
 
     const filteredSales = useMemo(() => {
         return salesReturns.filter(item => {
@@ -52,12 +63,12 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                 (item.returnNote || item.paymentNote || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.items || []).some((i: any) => i.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
-            const itemDate = new Date(item.date).toISOString().split('T')[0];
+            const itemDate = hariToko(item.date);
             if (startDate && itemDate < startDate) return false;
             if (endDate && itemDate > endDate) return false;
 
             return matchesSearch;
-        }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        }).sort((a, b) => parseWaktuToko(b.date).getTime() - parseWaktuToko(a.date).getTime());
     }, [salesReturns, searchTerm, startDate, endDate]);
 
     const filteredPurchases = useMemo(() => {
@@ -68,12 +79,12 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                 (item.returnNote || (item as any).paymentNote || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.items || []).some((i: any) => i.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
-            const itemDate = new Date(item.date).toISOString().split('T')[0];
+            const itemDate = hariToko(item.date);
             if (startDate && itemDate < startDate) return false;
             if (endDate && itemDate > endDate) return false;
 
             return matchesSearch;
-        }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        }).sort((a, b) => parseWaktuToko(b.date).getTime() - parseWaktuToko(a.date).getTime());
     }, [purchaseReturns, searchTerm, startDate, endDate]);
 
     // Summary Statistics
@@ -179,7 +190,7 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                 </head>
                 <body>
                     ${buildReportLetterhead('Laporan Riwayat Retur ' + (isSales ? 'Penjualan' : 'Pembelian'))}
-                    <p class="subtitle">Dicetak pada: ${new Date().toLocaleString('id-ID')} | Periode: ${startDate ? formatDate(startDate) : 'Semua'} - ${endDate ? formatDate(endDate) : 'Semua'}</p>
+                    <p class="subtitle">Dicetak pada: ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })} | Periode: ${startDate ? formatDate(startDate) : 'Semua'} - ${endDate ? formatDate(endDate) : 'Semua'}</p>
                     <table>
                         <thead>
                             <tr>
@@ -315,7 +326,7 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                         <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
                         <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                             <span className="text-xs text-slate-700 pr-6 font-medium">
-                                {startDate ? new Date(startDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                                {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                             </span>
                             <input
                                 id="startDate"
@@ -330,7 +341,7 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                         <span className="text-slate-400">-</span>
                         <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                             <span className="text-xs text-slate-700 pr-6 font-medium">
-                                {endDate ? new Date(endDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                                {endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                             </span>
                             <input
                                 id="endDate"
@@ -342,15 +353,7 @@ export const ReturnHistory: React.FC<ReturnHistoryProps> = ({ currentUser }) => 
                             />
                             <Calendar size={14} className="absolute right-2 text-slate-400 pointer-events-none" />
                         </div>
-                        {(startDate || endDate) && (
-                            <button
-                                onClick={() => { setStartDate(''); setEndDate(''); }}
-                                className="p-1 text-slate-400 hover:text-slate-600 bg-slate-200 rounded ml-1"
-                                title="Reset Tanggal"
-                            >
-                                <RotateCcw size={14} />
-                            </button>
-                        )}
+                        <TombolRentang rentang={rentang} />
                     </div>
                 </div>
 

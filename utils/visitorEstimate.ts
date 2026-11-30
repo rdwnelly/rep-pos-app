@@ -1,4 +1,5 @@
 import type { Category, CartItem, Transaction, VisitorLog } from '../types';
+import { hariToko } from '../utils';
 import {
   TransactionType,
   VisitorOrigin,
@@ -17,24 +18,22 @@ import { resolveVisitorService } from './categoryMapping';
  */
 
 /**
- * HANYA tiket masuk yang menjadi dasar jumlah pengunjung.
+ * HANYA Tiket Masuk dan Tarif Masuk yang menjadi dasar jumlah pengunjung.
  *
- * Satu tiket masuk = satu orang yang benar-benar datang, dan itulah
- * satu-satunya penjualan yang bisa dibaca begitu. Layanan lain tidak
- * memenuhi syarat itu, masing-masing dengan alasannya sendiri:
+ * Keduanya diinput sesuai jumlah orang: satu qty = satu orang yang
+ * benar-benar datang. Layanan lain sudah dihapus dari pendataan
+ * kunjungan (lihat VisitorServiceType di types.ts), karena tidak satu
+ * pun memenuhi syarat itu:
  *
  * - Sewa kostum adalah layanan TAMBAHAN bagi tamu yang sudah masuk.
- *   Menghitungnya sebagai pengunjung berarti menghitung orang yang
- *   sama dua kali — sekali dari tiketnya, sekali dari kostumnya.
+ *   Menghitungnya berarti menghitung orang yang sama dua kali.
  * - Satu paket tour atau paket edukasi bisa untuk 30 peserta; qty-nya
  *   menghitung paket, bukan orang.
  * - Satu baris homestay berarti malam atau kamar, bukan jumlah tamu.
- *
- * Untuk semua itu, petugas yang mengisi jumlah sebenarnya lewat
- * pencatatan kunjungan.
  */
 export const PAX_FROM_QTY: VisitorServiceType[] = [
   VisitorServiceType.TIKET_MASUK,
+  VisitorServiceType.TARIF_MASUK,
 ];
 
 export interface VisitorServiceAnalysis {
@@ -101,18 +100,34 @@ export interface DailyVisitorEstimate {
   paxFromTickets: number;
   /** Sudah dicatat petugas pada hari itu, di luar baris estimasi. */
   paxAlreadyLogged: number;
+  /**
+   * Pengunjung pada baris estimasi yang SUDAH tersimpan untuk hari itu
+   * (0 bila belum pernah disimpan).
+   */
+  paxTersimpan: number;
+  /**
+   * Baris estimasi hari ini perlu ditulis: belum ada, atau angkanya
+   * sudah tidak sama dengan hitungan terbaru (ada tiket baru terjual,
+   * diretur, atau petugas menambah catatan).
+   *
+   * paxTotal 0 dengan perluDisimpan true berarti baris yang tersimpan
+   * sudah BASI — seluruh tiketnya kini terwakili catatan petugas atau
+   * diretur — dan harus DIHAPUS, bukan ditulis: aturan Firestore
+   * menolak catatan kunjungan bernilai nol.
+   */
+  perluDisimpan: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Ambil bagian tanggal dari nilai `date` apa pun yang dipakai aplikasi. */
-export const dayOf = (value: unknown): string => {
-  const raw = String(value ?? '').trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
-  const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'));
-  if (Number.isNaN(parsed.getTime())) return '';
-  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
-};
+/**
+ * Dulu mengambil 10 karakter pertama dari string apa pun yang diawali
+ * tanggal — termasuk string ISO UTC lama ("2026-10-31T20:00:00.000Z"),
+ * yang sebenarnya 1 November pukul 05:00 WIT. Sisanya membaca jam
+ * perangkat lewat getDate(). Kini hari toko, di perangkat mana pun.
+ */
+export const dayOf = (value: unknown): string => hariToko(value);
 
 /**
  * Rekap estimasi pengunjung per hari dari transaksi penjualan.
@@ -138,10 +153,32 @@ export const estimateVisitorsFromTransactions = ({
    * mengurangi angkanya sendiri sampai habis.
    */
   const loggedPerDay = new Map<string, number>();
+  /**
+   * Baris estimasi yang SUDAH tersimpan, per hari.
+   *
+   * Dulu baris ini diabaikan begitu saja, dan akibatnya dua hal salah
+   * sekaligus: panel "belum dicatat" tidak pernah kosong walau tombol
+   * Lengkapi sudah ditekan, dan "Total Pengunjung" menghitung hari yang
+   * sama DUA KALI — sekali dari baris yang tersimpan, sekali lagi dari
+   * estimasi yang tetap ditawarkan. 10 pengunjung menjadi 20.
+   *
+   * Sekarang baris tersimpan tetap tidak MENGURANGI estimasi (alasan di
+   * atas masih berlaku), tapi dibandingkan dengannya: hari yang angkanya
+   * sudah sama tidak ditawarkan lagi.
+   */
+  const tersimpanPerHari = new Map<string, Pick<VisitorLog, 'paxTotal' | 'paxAdult' | 'paxChild' | 'ticketRevenue'>>();
   existingLogs.forEach(l => {
-    if (l?.source === VISITOR_SOURCE_ESTIMATE) return;
     const day = dayOf(l?.date);
     if (!day) return;
+    if (l?.source === VISITOR_SOURCE_ESTIMATE) {
+      tersimpanPerHari.set(day, {
+        paxTotal: Number(l.paxTotal) || 0,
+        paxAdult: Number(l.paxAdult) || 0,
+        paxChild: Number(l.paxChild) || 0,
+        ticketRevenue: Number(l.ticketRevenue) || 0,
+      });
+      return;
+    }
     loggedPerDay.set(day, (loggedPerDay.get(day) || 0) + (Number(l?.paxTotal) || 0));
   });
 
@@ -191,8 +228,10 @@ export const estimateVisitorsFromTransactions = ({
       soldSummary: '',
       paxFromTickets: 0,
       paxAlreadyLogged: 0,
+      paxTersimpan: 0,
+      perluDisimpan: false,
       services: new Set<VisitorServiceType>(),
-      sold: [],
+      sold: [] as string[],
     };
 
     entry.paxAdult += paxAdult;
@@ -202,6 +241,19 @@ export const estimateVisitorsFromTransactions = ({
     services.forEach(s => entry.services.add(s));
     entry.sold.push(...sold);
     byDay.set(day, entry);
+  });
+
+  // Hari yang hanya punya baris estimasi tersimpan, tanpa tiket lagi
+  // (semuanya diretur, atau transaksinya dihapus): tetap diikutkan,
+  // supaya baris basinya ketahuan dan bisa dihapus.
+  tersimpanPerHari.forEach((_, day) => {
+    if (byDay.has(day)) return;
+    byDay.set(day, {
+      day, paxTotal: 0, paxAdult: 0, paxChild: 0, ticketRevenue: 0,
+      transactionCount: 0, serviceTypes: [], soldSummary: '',
+      paxFromTickets: 0, paxAlreadyLogged: 0, paxTersimpan: 0, perluDisimpan: false,
+      services: new Set<VisitorServiceType>(), sold: [] as string[],
+    });
   });
 
   return Array.from(byDay.values())
@@ -225,20 +277,34 @@ export const estimateVisitorsFromTransactions = ({
       const adult = paxFromTickets > 0 ? Math.round((sisa * adultTiket) / paxFromTickets) : 0;
       const paxAdultSisa = Math.min(adult, sisa);
 
-      return {
-        day: e.day,
+      const baru = {
         paxTotal: sisa,
         paxAdult: paxAdultSisa,
         paxChild: sisa - paxAdultSisa,
         ticketRevenue: Math.max(0, e.ticketRevenue),
+      };
+      const lama = tersimpanPerHari.get(e.day);
+      const perluDisimpan = lama
+        ? lama.paxTotal !== baru.paxTotal
+          || lama.paxAdult !== baru.paxAdult
+          || lama.paxChild !== baru.paxChild
+          || lama.ticketRevenue !== baru.ticketRevenue
+        : baru.paxTotal > 0;
+
+      return {
+        day: e.day,
+        ...baru,
         transactionCount: e.transactionCount,
         serviceTypes: [...e.services],
         soldSummary: e.sold.slice(0, 6).join(', ') + (e.sold.length > 6 ? `, +${e.sold.length - 6} lainnya` : ''),
         paxFromTickets,
         paxAlreadyLogged,
+        paxTersimpan: lama?.paxTotal ?? 0,
+        perluDisimpan,
       };
     })
-    .filter(e => e.paxTotal > 0)
+    // Hari tanpa tiket dan tanpa baris tersimpan tidak punya arti apa pun.
+    .filter(e => e.paxTotal > 0 || e.paxTersimpan > 0 || e.perluDisimpan)
     .sort((a, b) => a.day.localeCompare(b.day));
 };
 

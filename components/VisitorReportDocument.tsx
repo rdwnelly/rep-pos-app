@@ -7,7 +7,7 @@ import {
   VISITOR_CHANNEL_LABEL,
   type StoreSettings,
 } from '../types';
-import { formatIDR, formatNumber } from '../utils';
+import { formatIDR, formatNumber, STORE_TIME_ZONE, toCanonicalDay } from '../utils';
 
 /**
  * Dokumen A4 "Laporan Kunjungan Wisatawan" untuk diserahkan ke instansi.
@@ -362,9 +362,7 @@ export const VisitorReportDocument = React.forwardRef<HTMLDivElement, VisitorRep
 
           <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
             <div style={{ width: 210, textAlign: 'center', fontSize: 8 }}>
-              <div>Sorong, {tanggalPanjang(
-                `${dicetak.getFullYear()}-${String(dicetak.getMonth() + 1).padStart(2, '0')}-${String(dicetak.getDate()).padStart(2, '0')}`,
-              )}</div>
+              <div>Sorong, {tanggalPanjang(toCanonicalDay(dicetak))}</div>
               <div style={{ marginTop: 1 }}>Dibuat oleh,</div>
               <div style={{ height: 42 }} />
               <div style={{ fontWeight: 800, textDecoration: 'underline', textTransform: 'uppercase' }}>
@@ -376,7 +374,7 @@ export const VisitorReportDocument = React.forwardRef<HTMLDivElement, VisitorRep
 
           <div style={{ marginTop: 8, borderTop: '1px solid #e2e8f0', paddingTop: 3, fontSize: 6.5, color: '#94a3b8', textAlign: 'center' }}>
             Dokumen ini dihasilkan otomatis oleh sistem KASIR RELY pada{' '}
-            {dicetak.toLocaleString('id-ID')}.
+            {dicetak.toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}.
           </div>
         </div>
       </div>

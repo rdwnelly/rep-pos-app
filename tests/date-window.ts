@@ -9,7 +9,7 @@
  * pun — kegagalan paling berbahaya, karena angkanya tetap terlihat
  * wajar.
  */
-import { dayWindow, dayRangeBounds } from '../utils';
+import { dayWindow, dayRangeBounds, hariToko } from '../utils';
 
 let lolos = 0;
 const gagal: string[] = [];
@@ -45,14 +45,16 @@ cek('bukan tanggal', typeof dayWindow('entah apa').dari === 'string');
 
 console.log('\nJaminan utama: baris yang dianggap milik hari itu PASTI terjaring\n');
 
-/** Meniru pencocokan di layar: cocok bila awalannya sama, atau bila hasil parse-nya jatuh di hari itu. */
-const dianggapMilikHariItu = (nilai: string, hari: string): boolean => {
-  if (nilai.startsWith(hari)) return true;
-  const d = new Date(nilai.includes('T') ? nilai : nilai.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return false;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` === hari;
-};
+/**
+ * Meniru pencocokan di layar: hari TOKO (WIT) dari nilai tersimpan.
+ *
+ * Versi sebelumnya meniru logika layar yang lama — cocok-awalan, atau
+ * diurai dengan jam PERANGKAT lewat getDate(). Karena itu uji ini sendiri
+ * hanya lolos di mesin yang disetel WIT: di mesin ber-WIB atau UTC,
+ * pemeriksaan prasyaratnya gagal. Sekarang layar memakai hariToko(),
+ * dan uji ini meniru persis itu — di zona perangkat mana pun.
+ */
+const dianggapMilikHariItu = (nilai: string, hari: string): boolean => hariToko(nilai) === hari;
 
 /** Meniru kueri Firestore: perbandingan string mentah pada batas rentang. */
 const terjaringKueri = (nilai: string, hari: string): boolean => {

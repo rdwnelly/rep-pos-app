@@ -4,7 +4,7 @@ import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { User, UserRole, StoreSettings, BankAccount, PrinterType } from '../types';
 import { Trash2, Plus, User as UserIcon, Shield, ShieldAlert, Edit2, Save, X, Store, Upload, CreditCard, Printer, AlertTriangle, Download, FileSpreadsheet, Settings as SettingsIcon, History as HistoryIcon, Palette, Bluetooth, RotateCcw } from 'lucide-react';
-import { exportToCSV, compressImage, exportToExcel } from '../utils';
+import { exportToCSV, compressImage, exportToExcel, parseWaktuToko } from '../utils';
 import { useTheme } from '../hooks/useTheme';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { initializeApp, getApps, getApp } from "firebase/app";
@@ -77,7 +77,7 @@ const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
                 alert('Silakan pilih rentang tanggal (Mulai dan Sampai) dengan lengkap!');
                 return;
             }
-            if (new Date(startDate) > new Date(endDate)) {
+            if (parseWaktuToko(startDate) > parseWaktuToko(endDate)) {
                 alert('Tanggal mulai tidak boleh lebih besar dari tanggal selesai!');
                 return;
             }

@@ -11,7 +11,7 @@ import {
   User as UserIcon, Store, Activity, ArrowRight, Filter
 } from 'lucide-react';
 import { StorageService } from '../services/storage';
-import { formatIDR, formatNumber, exportToExcel, exportToCSV, formatDate } from '../utils';
+import { formatIDR, formatNumber, exportToExcel, exportToCSV, formatDate, toCanonicalDay, parseWaktuToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, awalHariToko, akhirHariToko, tambahHari, hariToko } from '../utils';
 import { generatePrintDashboard } from '../utils/printHelpers';
 import { Transaction, Product, CartItem, User, TransactionType, PaymentMethod, PaymentStatus, StoreSettings } from '../types';
 import { useData } from '../hooks/useData';
@@ -29,18 +29,17 @@ export const Dashboard: React.FC = () => {
   // UI & Filter States
   const [timeFilter, setTimeFilter] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('daily');
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
-  const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [customEndDate, setCustomEndDate] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth());
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [customStartDate, setCustomStartDate] = useState<string>(toCanonicalDay());
+  const [customEndDate, setCustomEndDate] = useState<string>(toCanonicalDay());
+  // Bulan, tahun, dan minggu berjalan menurut WIT — bukan jam perangkat.
+  // Di laptop ber-WIB yang dibuka pukul 23:00 WIB (01:00 WIT) pada malam
+  // pergantian bulan, getMonth() masih menunjuk bulan lalu.
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => bagianWaktuToko().bulan);
+  const [selectedYear, setSelectedYear] = useState<number>(() => bagianWaktuToko().tahun);
   const [selectedWeekStart, setSelectedWeekStart] = useState<Date>(() => {
-    const now = new Date();
-    const day = now.getDay();
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-    const start = new Date(now);
-    start.setDate(diff);
-    start.setHours(0, 0, 0, 0);
-    return start;
+    // Senin pukul 00:00 WIT minggu ini.
+    const { hari } = bagianWaktuToko();
+    return tambahHari(awalHariToko(), hari === 0 ? -6 : 1 - hari);
   });
 
   /**
@@ -49,21 +48,19 @@ export const Dashboard: React.FC = () => {
    * agar Dashboard tidak lagi mengunduh seluruh riwayat transaksi.
    */
   const queryRange = useMemo(() => {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const asDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    // Hari toko (WIT). Dulu disusun dari getFullYear()/getDate() — jam perangkat.
+    const asDay = (d: Date) => hariToko(d);
 
     if (timeFilter === 'daily') {
       return { start: asDay(selectedDate), end: asDay(selectedDate) };
     }
     if (timeFilter === 'weekly') {
-      const end = new Date(selectedWeekStart);
-      end.setDate(end.getDate() + 6);
-      return { start: asDay(selectedWeekStart), end: asDay(end) };
+      return { start: asDay(selectedWeekStart), end: asDay(tambahHari(selectedWeekStart, 6)) };
     }
     if (timeFilter === 'monthly') {
       return {
-        start: asDay(new Date(selectedYear, selectedMonth, 1)),
-        end: asDay(new Date(selectedYear, selectedMonth + 1, 0)),
+        start: asDay(waktuToko(selectedYear, selectedMonth, 1)),
+        end: asDay(waktuToko(selectedYear, selectedMonth + 1, 0)),
       };
     }
     if (timeFilter === 'custom') {
@@ -71,8 +68,8 @@ export const Dashboard: React.FC = () => {
     }
     // yearly
     return {
-      start: asDay(new Date(selectedYear, 0, 1)),
-      end: asDay(new Date(selectedYear, 11, 31)),
+      start: `${selectedYear}-01-01`,
+      end: `${selectedYear}-12-31`,
     };
   }, [timeFilter, selectedDate, selectedWeekStart, selectedMonth, selectedYear, customStartDate, customEndDate]);
 
@@ -95,7 +92,7 @@ export const Dashboard: React.FC = () => {
 
   // AI & Interactive States
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastRefreshed, setLastRefreshed] = useState<string>(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+  const [lastRefreshed, setLastRefreshed] = useState<string>(new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' }));
   // State currentUser beserta efek pengisinya dihapus: nilainya tidak
   // pernah dibaca di mana pun pada layar ini, dan efek itu salah satu
   // dari 23 set-state-in-effect yang tercatat eslint.
@@ -103,28 +100,27 @@ export const Dashboard: React.FC = () => {
   // Refresh handler
   const handleRefresh = () => {
     setIsRefreshing(true);
-    setLastRefreshed(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+    setLastRefreshed(new Date().toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' }));
     setTimeout(() => setIsRefreshing(false), 500);
   };
 
   // Sync selectedWeekStart when Month/Year changes in Weekly view
   useEffect(() => {
     if (timeFilter === 'weekly') {
-      const firstDay = new Date(selectedYear, selectedMonth, 1);
-      const lastDay = new Date(selectedYear, selectedMonth + 1, 0);
+      const firstDay = waktuToko(selectedYear, selectedMonth, 1);
+      const lastDay = waktuToko(selectedYear, selectedMonth + 1, 0);
 
       const validStarts: number[] = [];
-      const firstDayDay = firstDay.getDay() || 7;
-      const iterDate = new Date(firstDay);
-      iterDate.setDate(firstDay.getDate() - (firstDayDay - 1));
-      iterDate.setHours(0, 0, 0, 0);
+      const firstDayDay = bagianWaktuToko(firstDay).hari || 7;
+      // Senin 00:00 WIT pada minggu yang memuat tanggal 1.
+      let iterDate = tambahHari(firstDay, -(firstDayDay - 1));
 
       while (iterDate <= lastDay) {
         validStarts.push(iterDate.getTime());
-        iterDate.setDate(iterDate.getDate() + 7);
+        iterDate = tambahHari(iterDate, 7);
       }
 
-      const currentMilli = new Date(selectedWeekStart).setHours(0, 0, 0, 0);
+      const currentMilli = awalHariToko(selectedWeekStart).getTime();
       const isValid = validStarts.some(t => Math.abs(t - currentMilli) < 1000 * 60 * 60 * 12);
 
       if (!isValid && validStarts.length > 0) {
@@ -140,48 +136,32 @@ export const Dashboard: React.FC = () => {
     let startTime = new Date().getTime();
     let endTime = new Date().getTime();
 
+    // Batas setiap periode adalah tengah malam WIT. Dulu setHours(0,0,0,0)
+    // menyetel tengah malam PERANGKAT: di laptop ber-WIB itu pukul 02:00
+    // WIT, sehingga penjualan dua jam pertama setiap hari jatuh ke periode
+    // sebelumnya.
     if (timeFilter === 'daily') {
-      const start = new Date(selectedDate);
-      start.setHours(0, 0, 0, 0);
-      startTime = start.getTime();
-
-      const end = new Date(selectedDate);
-      end.setHours(23, 59, 59, 999);
-      endTime = end.getTime();
+      startTime = awalHariToko(selectedDate).getTime();
+      endTime = akhirHariToko(selectedDate).getTime();
     } else if (timeFilter === 'weekly') {
-      startTime = selectedWeekStart.getTime();
-      const end = new Date(selectedWeekStart);
-      end.setDate(end.getDate() + 6);
-      end.setHours(23, 59, 59, 999);
-      endTime = end.getTime();
+      startTime = awalHariToko(selectedWeekStart).getTime();
+      endTime = akhirHariToko(tambahHari(selectedWeekStart, 6)).getTime();
     } else if (timeFilter === 'monthly') {
-      const start = new Date(selectedYear, selectedMonth, 1);
-      start.setHours(0, 0, 0, 0);
-      startTime = start.getTime();
-
-      const end = new Date(selectedYear, selectedMonth + 1, 0);
-      end.setHours(23, 59, 59, 999);
-      endTime = end.getTime();
+      startTime = waktuToko(selectedYear, selectedMonth, 1).getTime();
+      endTime = waktuToko(selectedYear, selectedMonth + 1, 0, 23, 59, 59, 999).getTime();
     } else if (timeFilter === 'yearly') {
-      const start = new Date(selectedYear, 0, 1);
-      start.setHours(0, 0, 0, 0);
-      startTime = start.getTime();
-
-      const end = new Date(selectedYear, 11, 31, 23, 59, 59);
-      endTime = end.getTime();
+      startTime = waktuToko(selectedYear, 0, 1).getTime();
+      // Dulu 23:59:59 tanpa milidetik — detik terakhir tahun terlewat.
+      endTime = waktuToko(selectedYear, 11, 31, 23, 59, 59, 999).getTime();
     } else if (timeFilter === 'custom') {
-      const start = new Date(customStartDate);
-      start.setHours(0, 0, 0, 0);
-      startTime = start.getTime();
-
-      const end = new Date(customEndDate);
-      end.setHours(23, 59, 59, 999);
-      endTime = end.getTime();
+      // "YYYY-MM-DD" dari pemilih tanggal = hari toko.
+      startTime = awalHariToko(customStartDate).getTime();
+      endTime = akhirHariToko(customEndDate).getTime();
     }
 
     return transactions.filter(t => {
       if (!t || !t.date) return false;
-      const tTime = new Date(t.date).getTime();
+      const tTime = parseWaktuToko(t.date).getTime();
       return tTime >= startTime && tTime <= endTime;
     });
   }, [transactions, timeFilter, selectedDate, selectedWeekStart, selectedMonth, selectedYear, customStartDate, customEndDate]);
@@ -244,10 +224,10 @@ export const Dashboard: React.FC = () => {
 
   // Unpaid Receivables (Piutang)
   const totalReceivables = useMemo(() => {
-    const endOfSelectedYear = new Date(selectedYear, 11, 31, 23, 59, 59).getTime();
+    const endOfSelectedYear = waktuToko(selectedYear, 11, 31, 23, 59, 59, 999).getTime();
     return outstandingTxs
       .filter(t => {
-        const txTime = new Date(t.date).getTime();
+        const txTime = parseWaktuToko(t.date).getTime();
         return t.paymentStatus !== PaymentStatus.PAID && txTime <= endOfSelectedYear;
       })
       .reduce((sum, t) => sum + (t.totalAmount - (t.amountPaid || 0)), 0);
@@ -271,7 +251,7 @@ export const Dashboard: React.FC = () => {
         laba: 0
       }));
       filteredTxs.forEach(t => {
-        const hour = new Date(t.date).getHours();
+        const hour = bagianWaktuToko(t.date).jam;
         const amt = t.type === TransactionType.RETURN ? -Math.abs(t.totalAmount) : t.totalAmount;
         const hpp = t.items.reduce((s, it) => s + ((it.hpp || 0) * it.qty), 0);
         data[hour].omzet += amt;
@@ -283,7 +263,7 @@ export const Dashboard: React.FC = () => {
       const data = days.map(d => ({ name: d, omzet: 0, laba: 0 }));
 
       filteredTxs.forEach(t => {
-        const day = new Date(t.date).getDay();
+        const day = bagianWaktuToko(t.date).hari;
         const adjustedIdx = day === 0 ? 6 : day - 1; // Mon = 0, Sun = 6
         const amt = t.type === TransactionType.RETURN ? -Math.abs(t.totalAmount) : t.totalAmount;
         const hpp = t.items.reduce((s, it) => s + ((it.hpp || 0) * it.qty), 0);
@@ -292,7 +272,7 @@ export const Dashboard: React.FC = () => {
       });
       return data;
     } else if (timeFilter === 'monthly') {
-      const daysInMonth = new Date(selectedYear, selectedMonth + 1, 0).getDate();
+      const daysInMonth = bagianWaktuToko(waktuToko(selectedYear, selectedMonth + 1, 0)).tanggal;
       const data = Array.from({ length: daysInMonth }, (_, i) => ({
         name: `${i + 1}`,
         omzet: 0,
@@ -300,7 +280,7 @@ export const Dashboard: React.FC = () => {
       }));
 
       filteredTxs.forEach(t => {
-        const date = new Date(t.date).getDate();
+        const date = bagianWaktuToko(t.date).tanggal;
         if (date <= daysInMonth) {
           const amt = t.type === TransactionType.RETURN ? -Math.abs(t.totalAmount) : t.totalAmount;
           const hpp = t.items.reduce((s, it) => s + ((it.hpp || 0) * it.qty), 0);
@@ -314,7 +294,7 @@ export const Dashboard: React.FC = () => {
       const data = monthNames.map(m => ({ name: m, omzet: 0, laba: 0 }));
 
       filteredTxs.forEach(t => {
-        const month = new Date(t.date).getMonth();
+        const month = bagianWaktuToko(t.date).bulan;
         const amt = t.type === TransactionType.RETURN ? -Math.abs(t.totalAmount) : t.totalAmount;
         const hpp = t.items.reduce((s, it) => s + ((it.hpp || 0) * it.qty), 0);
         data[month].omzet += amt;
@@ -334,7 +314,7 @@ export const Dashboard: React.FC = () => {
 
     filteredTxs.forEach(t => {
       if (t.type !== TransactionType.RETURN) {
-        const hr = new Date(t.date).getHours();
+        const hr = bagianWaktuToko(t.date).jam;
         hours[hr].txCount += 1;
         hours[hr].revenue += t.totalAmount;
       }
@@ -401,7 +381,7 @@ export const Dashboard: React.FC = () => {
     const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
     return months.map((month, index) => {
       const monthTotal = filteredTxs
-        .filter(t => new Date(t.date).getMonth() === index)
+        .filter(t => bagianWaktuToko(t.date).bulan === index)
         .reduce((sum, t) => sum + (t.type === TransactionType.RETURN ? -Math.abs(t.totalAmount) : t.totalAmount), 0);
       return { month, total: Math.max(0, monthTotal) };
     });
@@ -427,13 +407,12 @@ export const Dashboard: React.FC = () => {
 
     let periodDetails = '';
     if (timeFilter === 'daily') {
-      periodDetails = selectedDate.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      periodDetails = selectedDate.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     } else if (timeFilter === 'weekly') {
-      const end = new Date(selectedWeekStart);
-      end.setDate(end.getDate() + 6);
-      periodDetails = `${selectedWeekStart.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} - ${end.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+      const end = tambahHari(selectedWeekStart, 6);
+      periodDetails = `${selectedWeekStart.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })} - ${end.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}`;
     } else if (timeFilter === 'monthly') {
-      periodDetails = new Date(selectedYear, selectedMonth).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+      periodDetails = waktuToko(selectedYear, selectedMonth).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, month: 'long', year: 'numeric' });
     } else if (timeFilter === 'yearly') {
       periodDetails = `Tahun ${selectedYear}`;
     } else {
@@ -500,7 +479,7 @@ export const Dashboard: React.FC = () => {
 
     exportToExcel(
       kpiData,
-      `Dashboard_Performa_Bisnis_${timeFilter}_${new Date().toISOString().slice(0, 10)}`,
+      `Dashboard_Performa_Bisnis_${timeFilter}_${toCanonicalDay()}`,
       'Performa Bisnis',
       [{ wch: 35 }, { wch: 20 }, { wch: 25 }]
     );
@@ -609,10 +588,10 @@ export const Dashboard: React.FC = () => {
               <span className="text-slate-500 font-semibold">Pilih Hari:</span>
               <input
                 type="date"
-                value={selectedDate.toLocaleDateString('en-CA')}
+                value={selectedDate.toLocaleDateString('en-CA', { timeZone: STORE_TIME_ZONE })}
                 onChange={(e) => {
-                  const parts = e.target.value.split('-');
-                  const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+                  // Tanggal yang dipilih = hari toko, pukul 00:00 WIT.
+                  const date = parseWaktuToko(e.target.value);
                   if (!isNaN(date.getTime())) setSelectedDate(date);
                 }}
                 className="bg-transparent font-bold text-slate-800 outline-none cursor-pointer"
@@ -636,7 +615,7 @@ export const Dashboard: React.FC = () => {
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 className="px-2.5 py-1 text-xs font-bold border border-slate-200 rounded-xl bg-white text-slate-800 outline-none shadow-2xs"
               >
-                {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i).map(y => (
+                {Array.from({ length: 5 }, (_, i) => bagianWaktuToko().tahun - i).map(y => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
@@ -659,7 +638,7 @@ export const Dashboard: React.FC = () => {
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 className="px-2.5 py-1 text-xs font-bold border border-slate-200 rounded-xl bg-white text-slate-800 outline-none shadow-2xs"
               >
-                {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i).map(y => (
+                {Array.from({ length: 5 }, (_, i) => bagianWaktuToko().tahun - i).map(y => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
@@ -672,7 +651,7 @@ export const Dashboard: React.FC = () => {
               onChange={(e) => setSelectedYear(Number(e.target.value))}
               className="px-2.5 py-1 text-xs font-bold border border-slate-200 rounded-xl bg-white text-slate-800 outline-none shadow-2xs"
             >
-              {Array.from({ length: 8 }, (_, i) => new Date().getFullYear() - i).map(y => (
+              {Array.from({ length: 8 }, (_, i) => bagianWaktuToko().tahun - i).map(y => (
                 <option key={y} value={y}>{y}</option>
               ))}
             </select>

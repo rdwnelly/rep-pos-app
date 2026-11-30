@@ -4,14 +4,13 @@ import { Search, Trash2, User, Plus, Minus, ShoppingBag, Printer, CreditCard, Ba
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Product, CartItem, PaymentStatus, Transaction, PaymentMethod, User as UserType, Customer, StoreSettings, TransactionType, Category, TravelBookingCommission, CommissionMethod, CommissionStatus, OpenBill } from '../types';
-import { formatIDR, formatNumber, generateId, formatDate, toCanonicalDate } from '../utils';
+import { formatIDR, formatNumber, generateId, formatDate, toCanonicalDate, toCanonicalDay } from '../utils';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { playBeep } from '../utils/soundEffect';
 import { PaymentQRCode } from '../components/ui/PaymentQRCode';
 import { VisitorLogModal, VisitorPrefill } from '../components/VisitorLogModal';
-import { VisitorServiceType } from '../types';
 import { analyzeVisitorServices } from '../utils/visitorEstimate';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
@@ -729,7 +728,7 @@ export const POS: React.FC = () => {
             touristName: customerName || 'Wisatawan POS',
             paxCount: 1,
             tourPackage: `Penjualan Kasir POS (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
-            departureDate: new Date().toISOString().split('T')[0],
+            departureDate: toCanonicalDay(),
             totalSales: totalAmount,
             commissionMethod: commMethod,
             commissionRate: commRate,
@@ -757,7 +756,12 @@ export const POS: React.FC = () => {
       searchInputRef.current?.focus();
       setShowSuccessModal(true);
 
-      // Ada layanan kunjungan terjual -> minta pendataan tamu.
+      // Ada Tiket Masuk atau Tarif Masuk terjual -> minta pendataan tamu.
+      //
+      // Hanya dua layanan itu yang dihitung sebagai kunjungan. Keranjang
+      // berisi paket tour atau sewa kostum saja tidak lagi memunculkan
+      // form ini: kostum adalah layanan tambahan bagi tamu yang sudah
+      // didata saat membeli tiketnya, dan paket tidak berarti jumlah orang.
       if (visitorInfo.serviceTypes.length > 0) {
         setVisitorPrefill({
           transactionId: savedTransaction?.id || txToPrint.id,

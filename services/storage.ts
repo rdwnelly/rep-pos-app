@@ -382,6 +382,21 @@ export const StorageService = {
   getOutstandingTransactions: async (): Promise<Transaction[]> => {
     return await ApiService.getOutstandingTransactions();
   },
+
+  /** Transaksi dalam rentang terbuka; kosong di kedua ujung = semua. */
+  getTransactionsDalamRentang: async (dari?: string, sampai?: string): Promise<Transaction[]> =>
+    ApiService.getTransactionsDalamRentang(dari, sampai),
+
+  /**
+   * Data layar riwayat per rentang, tanpa memotong piutang/utang yang
+   * belum lunas, retur, dan dokumen yang dirujuk silang.
+   * Lihat getDataRentang di services/firestore.ts.
+   */
+  getDataRentang: async (
+    dari: string | undefined,
+    sampai: string | undefined,
+    opsi: { utang?: boolean; pembelian?: boolean; kas?: boolean } = {},
+  ) => ApiService.getDataRentang(dari, sampai, opsi),
   getTransactionsByCustomer: async (customerId: string): Promise<Transaction[]> => {
     return await ApiService.getTransactionsByCustomer(customerId);
   },

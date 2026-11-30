@@ -464,21 +464,51 @@ export enum VisitorOrigin {
  * Satu kunjungan bisa memakai lebih dari satu layanan, misalnya tiket
  * masuk sekaligus sewa kostum, sehingga disimpan sebagai daftar.
  */
+/**
+ * Layanan yang dihitung sebagai kunjungan: HANYA Tiket Masuk dan Tarif
+ * Masuk. Keduanya diinput sesuai jumlah orang — satu qty, satu orang —
+ * sehingga jumlahnya bisa langsung dibaca sebagai jumlah pengunjung.
+ *
+ * Paket Tour / Edukasi, Sewa Kostum, Homestay, dan Lainnya DIHAPUS dari
+ * pendataan kunjungan. Paket dan kostum memang tidak pernah berarti
+ * jumlah orang: satu paket bisa untuk puluhan peserta, dan kostum adalah
+ * layanan tambahan bagi tamu yang sudah masuk lewat tiketnya.
+ *
+ * Penjualannya tetap tercatat di laporan keuangan seperti biasa — yang
+ * dihapus hanya perannya dalam Data Pengunjung. Lihat juga
+ * bukanLayananMasuk() di utils/categoryMapping.ts, yang memastikan
+ * produk kostum atau paket di unit usaha tiket tidak ikut terhitung.
+ */
 export enum VisitorServiceType {
   TIKET_MASUK = 'TIKET_MASUK',
-  PAKET_TOUR = 'PAKET_TOUR',
-  SEWA_KOSTUM = 'SEWA_KOSTUM',
-  HOMESTAY = 'HOMESTAY',
-  LAINNYA = 'LAINNYA',
+  TARIF_MASUK = 'TARIF_MASUK',
 }
 
 export const VISITOR_SERVICE_LABEL: Record<VisitorServiceType, string> = {
   [VisitorServiceType.TIKET_MASUK]: 'Tiket Masuk',
-  [VisitorServiceType.PAKET_TOUR]: 'Paket Tour / Edukasi',
-  [VisitorServiceType.SEWA_KOSTUM]: 'Sewa Kostum',
-  [VisitorServiceType.HOMESTAY]: 'Homestay',
-  [VisitorServiceType.LAINNYA]: 'Lainnya',
+  [VisitorServiceType.TARIF_MASUK]: 'Tarif Masuk',
 };
+
+/** Semua jenis yang dihitung sebagai kunjungan. */
+export const LAYANAN_KUNJUNGAN: VisitorServiceType[] = Object.values(VisitorServiceType);
+
+export const adalahLayananKunjungan = (t: unknown): t is VisitorServiceType =>
+  LAYANAN_KUNJUNGAN.includes(t as VisitorServiceType);
+
+/**
+ * Label jenis layanan, termasuk jenis yang sudah dihapus. Catatan lama
+ * di Firestore masih memuat nilai seperti 'PAKET_TOUR'; tanpa ini
+ * yang tampil di layar adalah kode mentahnya.
+ */
+const LABEL_LAYANAN_LAMA: Record<string, string> = {
+  PAKET_TOUR: 'Paket Tour / Edukasi',
+  SEWA_KOSTUM: 'Sewa Kostum',
+  HOMESTAY: 'Homestay',
+  LAINNYA: 'Lainnya',
+};
+
+export const labelLayanan = (t: string): string =>
+  VISITOR_SERVICE_LABEL[t as VisitorServiceType] ?? LABEL_LAYANAN_LAMA[t] ?? t;
 
 /**
  * Kanal pemesanan — dari mana tamu datang.

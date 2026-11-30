@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useRentangTanggal } from '../hooks/useRentangTanggal';
+import { TombolRentang } from '../components/TombolRentang';
 import { createPortal } from 'react-dom';
 import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { TransactionType, UserRole, User } from '../types';
-import { formatIDR, exportToCSV, exportToExcel } from '../utils';
+import { formatIDR, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 import { Download, Search, Filter, RotateCcw, X, ArrowUpDown, ArrowUp, ArrowDown, FileSpreadsheet, ShoppingBag, Printer, Calendar, Folder, Layers } from 'lucide-react';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { SortIcon } from '../components/SortIcon';
@@ -14,11 +16,21 @@ interface SoldItemsProps {
 }
 
 export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
-    const transactions = useData(() => StorageService.getTransactions(), [], 'transactions') || [];
 
     // Filter State
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
+    const rentang = useRentangTanggal();
+    const { startDate, setStartDate, endDate, setEndDate } = rentang;
+
+    // Hanya transaksi dalam rentang yang diunduh. Layar ini memang murni
+    // per periode — tidak ada piutang dan tidak ada rujukan silang — jadi
+    // cukup kueri rentang biasa. Saringan tanggal di bawah tetap dipakai
+    // sebagai pemotong yang tepat; kuerinya sengaja sedikit lebih lebar.
+    const transactions = useData(
+        () => StorageService.getTransactionsDalamRentang(startDate, endDate),
+        [startDate, endDate],
+        'transactions',
+    ) || [];
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
     const [groupByCategory, setGroupByCategory] = useState<boolean>(true);
@@ -41,10 +53,10 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
 
 
     // Helper for Jakarta Date
-    const getJakartaDateStr = (dateStr: string) => {
-        const date = new Date(dateStr);
-        return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
-    };
+    // Dulu memakai 'Asia/Jakarta' (WIB): transaksi pukul 00:00–01:59 WIT
+    // masuk ke hari sebelumnya. Toko ini ber-WIT.
+    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+    const getJakartaDateStr = (dateStr: string) => hariToko(dateStr);
 
     // Filter Logic
     const filteredTransactions = useMemo(() => {
@@ -90,8 +102,8 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
         if (sortConfig) {
             items.sort((a, b) => {
                 if (sortConfig.key === 'date') {
-                    const aTime = new Date(a.date).getTime();
-                    const bTime = new Date(b.date).getTime();
+                    const aTime = parseWaktuToko(a.date).getTime();
+                    const bTime = parseWaktuToko(b.date).getTime();
                     return sortConfig.direction === 'asc' ? aTime - bTime : bTime - aTime;
                 }
 
@@ -341,7 +353,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                     <div class="header">
                         <img src="${REPORT_LOGO_SRC}" alt="Rumah Etnik Papua" style="height:48px;width:auto;object-fit:contain;display:block;margin:0 auto 6px;" />
                         <h1 class="title">Sub-Laporan Barang Terjual (Per Produk)</h1>
-                        <div class="subtitle">Unit Usaha: <strong>${catName}</strong> | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
+                        <div class="subtitle">Unit Usaha: <strong>${catName}</strong> | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' })}</div>
                     </div>
 
                     <div class="metrics">
@@ -384,7 +396,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                     </table>
 
                     <div class="footer">
-                        <p>Dicetak dari Sistem Kasir POS pada ${new Date().toLocaleString('id-ID')}</p>
+                        <p>Dicetak dari Sistem Kasir POS pada ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })}</p>
                     </div>
 
                     ${REPORT_PRINT_SCRIPT}
@@ -473,7 +485,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                 const itemRows = items.map((i, idx) => `
                     <tr>
                         <td>${idx + 1}</td>
-                        <td>${new Date(i.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} ${new Date(i.date).toLocaleTimeString('id-ID')}</td>
+                        <td>${parseWaktuToko(i.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })} ${parseWaktuToko(i.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                         <td>${i.transactionInvoiceNumber || i.transactionId.substring(0, 6)}</td>
                         <td>${i.name}</td>
                         <td style="text-align:center">${i.unit || 'Pcs'}</td>
@@ -527,7 +539,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
             const rows = soldItems.map((i, idx) => `
                 <tr>
                     <td>${idx + 1}</td>
-                    <td>${new Date(i.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} ${new Date(i.date).toLocaleTimeString('id-ID')}</td>
+                    <td>${parseWaktuToko(i.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })} ${parseWaktuToko(i.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</td>
                     <td>${i.transactionInvoiceNumber || i.transactionId.substring(0, 6)}</td>
                     <td>${i.name}</td>
                     <td style="text-align:center">${i.unit || 'Pcs'}</td>
@@ -582,7 +594,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                 </head>
                 <body>
                     ${buildReportLetterhead('Laporan Barang Terjual Per Unit Usaha')}
-                    <p class="subtitle">Periode: ${startDate ? new Date(startDate).toLocaleDateString('id-ID') : 'Semua'} - ${endDate ? new Date(endDate).toLocaleDateString('id-ID') : 'Semua'}</p>
+                    <p class="subtitle">Periode: ${startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }) : 'Semua'} - ${endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }) : 'Semua'}</p>
                     ${contentHtml}
                     ${REPORT_PRINT_SCRIPT}
                 </body>
@@ -601,13 +613,13 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
         }
 
         const rows = soldItems.map(i => {
-            const d = new Date(i.date);
+            const d = parseWaktuToko(i.date);
             const row = [
                 i.categoryName || 'Tanpa Unit Usaha',
                 i.transactionId,
                 i.transactionInvoiceNumber || '-',
-                d.toLocaleDateString('id-ID'),
-                d.toLocaleTimeString('id-ID'),
+                d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                 i.name,
                 i.unit || 'Pcs',
                 i.qty,
@@ -627,13 +639,13 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
     const handleExportExcel = () => {
         const showHPP = currentUser?.role !== UserRole.CASHIER && currentUser?.role !== UserRole.ADMIN;
         const data = soldItems.map(i => {
-            const d = new Date(i.date);
+            const d = parseWaktuToko(i.date);
             const item: any = {
                 'Unit Usaha': i.categoryName || 'Tanpa Unit Usaha',
                 'ID Transaksi': i.transactionId,
                 'No Faktur': i.transactionInvoiceNumber || '-',
-                'Tanggal': d.toLocaleDateString('id-ID'),
-                'Waktu': d.toLocaleTimeString('id-ID'),
+                'Tanggal': d.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }),
+                'Waktu': d.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE }),
                 'Item': i.name,
                 'Satuan': i.unit || 'Pcs',
                 'Qty': i.qty,
@@ -728,7 +740,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                         <span className="text-sm font-medium text-slate-600">Tanggal:</span>
                         <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                             <span className="text-xs text-slate-700 pr-6 font-medium">
-                                {startDate ? new Date(startDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                                {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                             </span>
                             <input
                                 id="startDate"
@@ -743,7 +755,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                         <span className="text-slate-400">-</span>
                         <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                             <span className="text-xs text-slate-700 pr-6 font-medium">
-                                {endDate ? new Date(endDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                                {endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                             </span>
                             <input
                                 id="endDate"
@@ -755,15 +767,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                             />
                             <Calendar size={14} className="absolute right-2 text-slate-400 pointer-events-none" />
                         </div>
-                        {(startDate || endDate) && (
-                            <button
-                                onClick={() => { setStartDate(''); setEndDate(''); }}
-                                className="p-1 text-slate-400 hover:text-slate-600 bg-slate-200 rounded ml-1"
-                                title="Reset Tanggal"
-                            >
-                                <RotateCcw size={14} />
-                            </button>
-                        )}
+                        <TombolRentang rentang={rentang} />
                     </div>
 
                     {/* Search Input */}
@@ -898,8 +902,8 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                                                 <tr key={`${catName}-${item.transactionId}-${idx}`} className="hover:bg-slate-50 transition-colors">
                                                     <td className="p-3 text-slate-600">
                                                         <div className="flex flex-col">
-                                                            <span>{new Date(item.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                                                            <span className="text-[10px] text-slate-400">{new Date(item.date).toLocaleTimeString('id-ID')}</span>
+                                                            <span>{parseWaktuToko(item.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                                            <span className="text-[10px] text-slate-400">{parseWaktuToko(item.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                         </div>
                                                     </td>
                                                     <td className="p-3 font-mono text-xs text-slate-700">
@@ -948,8 +952,8 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                                     <tr key={`${item.transactionId}-${idx}`} className="hover:bg-slate-50">
                                         <td className="p-3 text-slate-600">
                                             <div className="flex flex-col">
-                                                <span>{new Date(item.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                                                <span className="text-[10px] text-slate-400">{new Date(item.date).toLocaleTimeString('id-ID')}</span>
+                                                <span>{parseWaktuToko(item.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                                <span className="text-[10px] text-slate-400">{parseWaktuToko(item.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                             </div>
                                         </td>
                                         <td className="p-3 font-mono text-xs text-slate-700">{item.transactionInvoiceNumber || `#${item.transactionId.substring(0, 6)}`}</td>

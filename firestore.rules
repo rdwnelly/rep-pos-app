@@ -537,10 +537,30 @@ service cloud.firestore {
                     && hasValidVisitorData()
                     && visitor().recordedById == request.auth.uid;
 
-      // Koreksi hanya oleh admin atau oleh petugas yang mencatatnya.
+      // Baris estimasi: diturunkan dari penjualan tiket, bukan diisi
+      // manusia. Id-nya tetap per hari (est_YYYY-MM-DD) supaya menyimpan
+      // ulang memperbarui baris yang sama, bukan menumpuk duplikat.
+      //
+      // Tanpa pengecualian ini, petugas B yang menekan "Lengkapi" untuk
+      // hari yang estimasinya pernah disimpan petugas A selalu ditolak —
+      // padahal ia hanya menghitung ulang angka yang sama dari tiket yang
+      // sama. Syaratnya sempit: id-nya est_, sumbernya tetap
+      // ESTIMASI_TIKET sebelum DAN sesudah (catatan petugas tidak bisa
+      // disulap jadi estimasi atau sebaliknya), dan pencatatnya menjadi
+      // orang yang menyimpan, bukan atas nama orang lain.
+      function penyegaranEstimasi(logId) {
+        return logId.matches('est_.*')
+               && resource.data.get('source', '') == 'ESTIMASI_TIKET'
+               && visitor().get('source', '') == 'ESTIMASI_TIKET'
+               && visitor().recordedById == request.auth.uid;
+      }
+
+      // Koreksi catatan petugas hanya oleh admin atau oleh pencatatnya.
       allow update: if isAuthenticated()
                     && hasValidVisitorData()
-                    && (isAdmin() || resource.data.recordedById == request.auth.uid);
+                    && (isAdmin()
+                        || resource.data.recordedById == request.auth.uid
+                        || penyegaranEstimasi(logId));
 
       // Data Pengunjung tersedia untuk semua peran, termasuk tombol
       // hapusnya. Membatasi hapus ke Admin membuat tombol itu selalu

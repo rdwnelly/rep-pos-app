@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useRentangTanggal } from '../hooks/useRentangTanggal';
+import { TombolRentang } from '../components/TombolRentang';
 import { createPortal } from 'react-dom';
-import { ApiService } from '../services/api';
-import { PaymentMethod, User, Transaction, Purchase, StoreSettings } from '../types';
+import { StorageService } from '../services/storage';
+import { useData } from '../hooks/useData';
+import { PaymentMethod, User, Transaction, Purchase, StoreSettings, CashFlow, BankAccount } from '../types';
 import { Loading } from '../components/Loading';
 import { ArrowRightLeft, Search, Calendar, ArrowUpRight, ArrowDownLeft, Printer, FileSpreadsheet, Download, Filter, RotateCcw, X, Building2, CreditCard, DollarSign, Eye, FileText, CheckCircle2 } from 'lucide-react';
-import { formatIDR, formatDate, exportToCSV, exportToExcel } from '../utils';
+import { formatIDR, formatDate, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 import { generatePrintInvoice, generatePrintPurchaseDetail, buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 
 interface TransferHistoryProps {
@@ -25,16 +28,124 @@ interface TransferItem {
     referenceId?: string;
 }
 
-export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser }) => {
-    const [items, setItems] = useState<TransferItem[]>([]);
-    const [rawTransactions, setRawTransactions] = useState<Transaction[]>([]);
-    const [rawPurchases, setRawPurchases] = useState<Purchase[]>([]);
-    const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+/**
+ * Menyusun daftar mutasi transfer dari arus kas, penjualan, dan
+ * pembelian. Dipindahkan apa adanya dari dalam fetchData, supaya bisa
+ * dihitung ulang dari data yang dimuat useData.
+ *
+ * Catatan rentang: `processedIds` mencegah satu pembayaran tercatat dua
+ * kali — sekali dari arus kas, sekali dari transaksinya. Kini datanya
+ * dimuat per rentang, jadi penyaringnya juga hanya melihat arus kas di
+ * dalam rentang. Di dalam satu tampilan tetap tidak ada yang tercatat
+ * dua kali: kalau keduanya masuk rentang, yang satu tersaring; kalau
+ * hanya salah satu yang masuk, ia tampil sekali.
+ */
+const susunItemTransfer = (
+    cashflows: CashFlow[],
+    banks: BankAccount[],
+    transactions: Transaction[],
+    purchases: Purchase[],
+): TransferItem[] => {
+    const bankMap = new Map<string, string>(banks.map(b => [b.id, b.accountNumber]));
+    const processedIds = new Set<string>();
+    const transferItems: TransferItem[] = [];
 
-    const [loading, setLoading] = useState(true);
+    // 1. Process Cashflows via TRANSFER
+    cashflows
+        .filter(c => c.paymentMethod === PaymentMethod.TRANSFER)
+        .forEach(c => {
+            let type: 'TRANSACTION' | 'PURCHASE' | 'CASHFLOW' = 'CASHFLOW';
+            const catLower = c.category.toLowerCase();
+            if (catLower.includes('penjualan') || catLower.includes('piutang')) {
+                type = 'TRANSACTION';
+            } else if (catLower.includes('pembelian') || catLower.includes('utang')) {
+                type = 'PURCHASE';
+            }
+
+            let description = c.description;
+            let invoiceRef = '';
+
+            if (c.referenceId) {
+                processedIds.add(c.referenceId);
+                if (type === 'TRANSACTION') {
+                    const tx = transactions.find(t => t.id === c.referenceId);
+                    if (tx && tx.invoiceNumber) {
+                        invoiceRef = tx.invoiceNumber;
+                    }
+                } else if (type === 'PURCHASE') {
+                    const pur = purchases.find(p => p.id === c.referenceId);
+                    if (pur && pur.invoiceNumber) {
+                        invoiceRef = pur.invoiceNumber;
+                    }
+                }
+            }
+
+            if (invoiceRef && !description.includes(invoiceRef)) {
+                description += ` (Faktur: ${invoiceRef})`;
+            }
+
+            transferItems.push({
+                id: c.id,
+                date: c.date,
+                type: type,
+                subType: c.category,
+                description: description,
+                amount: c.amount,
+                flow: c.type === 'MASUK' ? 'IN' : 'OUT',
+                bankName: c.bankName || 'Transfer Bank / E-Wallet',
+                bankAccountNumber: c.bankId ? bankMap.get(c.bankId) : undefined,
+                bankId: c.bankId,
+                referenceId: c.referenceId
+            });
+        });
+
+    // 2. Direct Sales Transactions via TRANSFER (if not already captured in cashflow reference)
+    transactions
+        .filter(t => t.paymentMethod === PaymentMethod.TRANSFER && !processedIds.has(t.id))
+        .forEach(t => {
+            transferItems.push({
+                id: t.id,
+                date: t.date,
+                type: 'TRANSACTION',
+                subType: 'Penjualan Non-Tunai',
+                description: `Penjualan Kasir - ${t.customerName || 'Pelanggan Umum'} ${t.invoiceNumber ? `(Faktur: ${t.invoiceNumber})` : ''}`,
+                amount: t.totalAmount,
+                flow: 'IN',
+                bankName: t.bankName || 'Transfer Bank / E-Wallet',
+                bankAccountNumber: t.bankId ? bankMap.get(t.bankId) : undefined,
+                bankId: t.bankId,
+                referenceId: t.id
+            });
+        });
+
+    // 3. Direct Purchases via TRANSFER (if not already captured in cashflow reference)
+    purchases
+        .filter(p => p.paymentMethod === PaymentMethod.TRANSFER && !processedIds.has(p.id))
+        .forEach(p => {
+            transferItems.push({
+                id: p.id,
+                date: p.date,
+                type: 'PURCHASE',
+                subType: 'Pembelian Stok Non-Tunai',
+                description: `Pembelian ke ${p.supplierName} ${p.invoiceNumber ? `(Faktur: ${p.invoiceNumber})` : ''}`,
+                amount: p.totalAmount,
+                flow: 'OUT',
+                bankName: p.bankName || 'Transfer Bank / E-Wallet',
+                bankAccountNumber: p.bankId ? bankMap.get(p.bankId) : undefined,
+                bankId: p.bankId,
+                referenceId: p.id
+            });
+        });
+
+    transferItems.sort((a, b) => parseWaktuToko(b.date).getTime() - parseWaktuToko(a.date).getTime());
+    return transferItems;
+};
+
+export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser }) => {
     const [searchTerm, setSearchTerm] = useState('');
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
+    const rentang = useRentangTanggal();
+    const { startDate, setStartDate, endDate, setEndDate } = rentang;
     const [selectedBankFilter, setSelectedBankFilter] = useState('');
     const [flowFilter, setFlowFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
 
@@ -45,124 +156,34 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
         purchase?: Purchase;
     } | null>(null);
 
-    useEffect(() => {
-        fetchData();
-    }, []);
 
-    const fetchData = async () => {
-        try {
-            setLoading(true);
-            const [cashflows, banks, transactions, purchases, settings] = await Promise.all([
-                ApiService.getCashFlow(),
-                ApiService.getBanks(),
-                ApiService.getTransactions(),
-                ApiService.getPurchases(),
-                ApiService.getStoreSettings()
-            ]);
+    /*
+     * Dimuat per rentang lewat useData, bukan useEffect + fetchData.
+     *
+     * Sebelumnya layar ini mengunduh SELURUH arus kas, SELURUH transaksi,
+     * dan SELURUH pembelian sekaligus setiap kali dibuka — tiga koleksi
+     * terbesar di aplikasi. getDataRentang memuat rentangnya saja, lalu
+     * menyusulkan dokumen yang dirujuk arus kas di dalam rentang (faktur
+     * pelunasan lama, misalnya), supaya label "(Faktur: …)" dan rincian
+     * barang di nota tidak hilang.
+     */
+    const data = useData(
+        () => Promise.all([
+            StorageService.getDataRentang(startDate, endDate, { pembelian: true, kas: true }),
+            StorageService.getBanks(),
+        ]),
+        [startDate, endDate],
+        ['cashflow', 'transactions', 'purchases', 'banks'],
+    );
+    const storeSettings = useData(() => StorageService.getStoreSettings(), [], 'store_settings') ?? null;
+    const loading = data === undefined;
 
-            setRawTransactions(transactions);
-            setRawPurchases(purchases);
-            setStoreSettings(settings);
-
-            const bankMap = new Map<string, string>(banks.map(b => [b.id, b.accountNumber]));
-            const processedIds = new Set<string>();
-            const transferItems: TransferItem[] = [];
-
-            // 1. Process Cashflows via TRANSFER
-            cashflows
-                .filter(c => c.paymentMethod === PaymentMethod.TRANSFER)
-                .forEach(c => {
-                    let type: 'TRANSACTION' | 'PURCHASE' | 'CASHFLOW' = 'CASHFLOW';
-                    const catLower = c.category.toLowerCase();
-                    if (catLower.includes('penjualan') || catLower.includes('piutang')) {
-                        type = 'TRANSACTION';
-                    } else if (catLower.includes('pembelian') || catLower.includes('utang')) {
-                        type = 'PURCHASE';
-                    }
-
-                    let description = c.description;
-                    let invoiceRef = '';
-
-                    if (c.referenceId) {
-                        processedIds.add(c.referenceId);
-                        if (type === 'TRANSACTION') {
-                            const tx = transactions.find(t => t.id === c.referenceId);
-                            if (tx && tx.invoiceNumber) {
-                                invoiceRef = tx.invoiceNumber;
-                            }
-                        } else if (type === 'PURCHASE') {
-                            const pur = purchases.find(p => p.id === c.referenceId);
-                            if (pur && pur.invoiceNumber) {
-                                invoiceRef = pur.invoiceNumber;
-                            }
-                        }
-                    }
-
-                    if (invoiceRef && !description.includes(invoiceRef)) {
-                        description += ` (Faktur: ${invoiceRef})`;
-                    }
-
-                    transferItems.push({
-                        id: c.id,
-                        date: c.date,
-                        type: type,
-                        subType: c.category,
-                        description: description,
-                        amount: c.amount,
-                        flow: c.type === 'MASUK' ? 'IN' : 'OUT',
-                        bankName: c.bankName || 'Transfer Bank / E-Wallet',
-                        bankAccountNumber: c.bankId ? bankMap.get(c.bankId) : undefined,
-                        bankId: c.bankId,
-                        referenceId: c.referenceId
-                    });
-                });
-
-            // 2. Direct Sales Transactions via TRANSFER (if not already captured in cashflow reference)
-            transactions
-                .filter(t => t.paymentMethod === PaymentMethod.TRANSFER && !processedIds.has(t.id))
-                .forEach(t => {
-                    transferItems.push({
-                        id: t.id,
-                        date: t.date,
-                        type: 'TRANSACTION',
-                        subType: 'Penjualan Non-Tunai',
-                        description: `Penjualan Kasir - ${t.customerName || 'Pelanggan Umum'} ${t.invoiceNumber ? `(Faktur: ${t.invoiceNumber})` : ''}`,
-                        amount: t.totalAmount,
-                        flow: 'IN',
-                        bankName: t.bankName || 'Transfer Bank / E-Wallet',
-                        bankAccountNumber: t.bankId ? bankMap.get(t.bankId) : undefined,
-                        bankId: t.bankId,
-                        referenceId: t.id
-                    });
-                });
-
-            // 3. Direct Purchases via TRANSFER (if not already captured in cashflow reference)
-            purchases
-                .filter(p => p.paymentMethod === PaymentMethod.TRANSFER && !processedIds.has(p.id))
-                .forEach(p => {
-                    transferItems.push({
-                        id: p.id,
-                        date: p.date,
-                        type: 'PURCHASE',
-                        subType: 'Pembelian Stok Non-Tunai',
-                        description: `Pembelian ke ${p.supplierName} ${p.invoiceNumber ? `(Faktur: ${p.invoiceNumber})` : ''}`,
-                        amount: p.totalAmount,
-                        flow: 'OUT',
-                        bankName: p.bankName || 'Transfer Bank / E-Wallet',
-                        bankAccountNumber: p.bankId ? bankMap.get(p.bankId) : undefined,
-                        bankId: p.bankId,
-                        referenceId: p.id
-                    });
-                });
-
-            transferItems.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-            setItems(transferItems);
-        } catch (error) {
-            console.error("Error fetching transfer history:", error);
-        } finally {
-            setLoading(false);
-        }
-    };
+    const rawTransactions = data?.[0].transactions ?? [];
+    const rawPurchases = data?.[0].purchases ?? [];
+    const items = useMemo(
+        () => (data ? susunItemTransfer(data[0].cashFlows, data[1], data[0].transactions, data[0].purchases) : []),
+        [data],
+    );
 
     // Open Receipt Preview Modal
     const handleViewReceipt = (item: TransferItem) => {
@@ -270,7 +291,7 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                 item.bankName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 (item.bankAccountNumber && item.bankAccountNumber.toLowerCase().includes(searchTerm.toLowerCase()));
 
-            const itemDate = new Date(item.date).toISOString().split('T')[0];
+            const itemDate = hariToko(item.date);
             if (startDate && itemDate < startDate) return false;
             if (endDate && itemDate > endDate) return false;
 
@@ -389,7 +410,7 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                 </head>
                 <body>
                     ${buildReportLetterhead('Laporan Riwayat Transfer Bank & E-Wallet')}
-                    <p class="subtitle">Dicetak pada: ${new Date().toLocaleString('id-ID')} | Periode: ${startDate ? formatDate(startDate) : 'Semua'} - ${endDate ? formatDate(endDate) : 'Semua'}</p>
+                    <p class="subtitle">Dicetak pada: ${new Date().toLocaleString('id-ID', { timeZone: STORE_TIME_ZONE })} | Periode: ${startDate ? formatDate(startDate) : 'Semua'} - ${endDate ? formatDate(endDate) : 'Semua'}</p>
                     <table>
                         <thead>
                             <tr>
@@ -500,7 +521,7 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                     <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {startDate ? new Date(startDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="startDate"
@@ -515,7 +536,7 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                     <span className="text-slate-400">-</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {endDate ? new Date(endDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="endDate"
@@ -527,15 +548,7 @@ export const TransferHistory: React.FC<TransferHistoryProps> = ({ currentUser })
                         />
                         <Calendar size={14} className="absolute right-2 text-slate-400 pointer-events-none" />
                     </div>
-                    {(startDate || endDate) && (
-                        <button
-                            onClick={() => { setStartDate(''); setEndDate(''); }}
-                            className="p-1 text-slate-400 hover:text-slate-600 bg-slate-200 rounded ml-1"
-                            title="Reset Tanggal"
-                        >
-                            <RotateCcw size={14} />
-                        </button>
-                    )}
+                    <TombolRentang rentang={rentang} />
                 </div>
 
                 {/* Bank / E-Wallet Filter Dropdown */}

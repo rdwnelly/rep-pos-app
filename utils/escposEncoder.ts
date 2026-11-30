@@ -1,4 +1,5 @@
 import { Transaction, StoreSettings } from '../types';
+import { parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 
 
 // Simple ESC/POS Encoder Utility
@@ -97,10 +98,13 @@ export class EscPosEncoder {
     }
 }
 
+// Diurai sebagai jam TOKO. Dulu `new Date(dateStr)`: string kanonik
+// berspasi menjadi Invalid Date di Safari/iPhone — struk tercetak dengan
+// tanggal "Invalid Date" — dan di peramban lain dibaca sebagai jam perangkat.
 const formatDateWithTime = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const datePart = date.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-    const timePart = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const date = parseWaktuToko(dateStr);
+    const datePart = date.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const timePart = date.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false });
     return `${datePart} ${timePart}`;
 };
 

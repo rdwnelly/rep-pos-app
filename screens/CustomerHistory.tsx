@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useRentangTanggal } from '../hooks/useRentangTanggal';
+import { TombolRentang } from '../components/TombolRentang';
 import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Transaction, PaymentStatus, Customer, UserRole, User, PaymentMethod, StoreSettings, TransactionType, Category } from '../types';
-import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel } from '../utils';
+import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 import { pesanTolakanHapusTransaksi } from '../utils/pesanTolakanStok';
 import { TambahPesananModal } from '../components/TambahPesananModal';
 import { generatePrintTransactionDetail, generatePrintInvoice, buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT } from '../utils/printHelpers';
@@ -16,13 +18,50 @@ interface CustomerHistoryProps {
     currentUser: User | null;
 }
 
+/**
+ * Saringan selain tanggal: pelanggan, unit usaha, dan pencarian.
+ *
+ * Satu fungsi untuk dua pemakai — daftar riwayat (yang juga disaring
+ * tanggal) dan kartu sisa piutang (yang sengaja tidak). Kalau ditulis
+ * dua kali, keduanya akan melenceng begitu salah satunya diubah, dan
+ * kartu piutang mulai menghitung pelanggan yang berbeda dari daftarnya.
+ */
+const cocokSaringan = (
+    t: Transaction,
+    o: { customerId: string; category: string; search: string; categories: Category[] },
+): boolean => {
+    if (o.customerId && t.customerId !== o.customerId) return false;
+
+    if (o.category) {
+        const cocok = t.items?.some(item => {
+            const catName = (item.categoryName && item.categoryName.trim())
+                ? item.categoryName.trim()
+                : (o.categories.find(c => c.id === item.categoryId)?.name || 'Tanpa Unit Usaha');
+            return catName.toLowerCase() === o.category.toLowerCase() || item.categoryId === o.category;
+        });
+        if (!cocok) return false;
+    }
+
+    if (o.search) {
+        const query = o.search.toLowerCase();
+        const cocok =
+            t.id.toLowerCase().includes(query) ||
+            (t.invoiceNumber && t.invoiceNumber.toLowerCase().includes(query)) ||
+            t.customerName.toLowerCase().includes(query) ||
+            t.cashierName.toLowerCase().includes(query) ||
+            t.items?.some(i => i.name.toLowerCase().includes(query) || (i.categoryName && i.categoryName.toLowerCase().includes(query)));
+        if (!cocok) return false;
+    }
+
+    return true;
+};
+
 export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser }) => {
     const bluetooth = useBluetoothPrinter();
 
     // Pop-up Tambah Pesanan. Komponennya sama dengan yang dipakai
     // Riwayat & Utang — satu implementasi, dua pintu masuk.
     const [tambahPesananTx, setTambahPesananTx] = useState<Transaction | null>(null);
-    const transactions = useData(() => StorageService.getTransactions(), [], 'transactions') || [];
     const customers = useData(() => StorageService.getCustomers(), [], 'customers') || [];
     const banks = useData(() => StorageService.getBanks(), [], 'banks') || [];
     const categories = useData(() => StorageService.getCategories(), [], 'categories') || [];
@@ -31,8 +70,22 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
     const [selectedCustomerId, setSelectedCustomerId] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('');
     const [groupMode, setGroupMode] = useState<'none' | 'category' | 'method'>('none');
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
+    const rentang = useRentangTanggal();
+    const { startDate, setStartDate, endDate, setEndDate } = rentang;
+
+    /*
+     * Rentang + piutang yang belum lunas (semua waktu) + seluruh retur +
+     * transaksi asal yang dirujuk retur. Dokumen di luar rentang tidak
+     * muncul di daftar — saringan tanggal di bawah memotongnya — tapi
+     * tetap tersedia untuk tiga hal: kartu "Sisa Piutang Pelanggan",
+     * bagian "Riwayat Retur" dan "Info Transaksi Induk" di modal detail.
+     */
+    const transactions = useData(
+        () => StorageService.getDataRentang(startDate, endDate, { utang: true }),
+        [startDate, endDate],
+        'transactions',
+    )?.transactions || [];
     const [searchQuery, setSearchQuery] = useState('');
 
     const [detailTransaction, setDetailTransaction] = useState<Transaction | null>(null);
@@ -52,10 +105,10 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
     }, []);
 
     // Helper for WIT Date
-    const getWITDateStr = (dateStr: string) => {
-        const date = new Date(dateStr);
-        return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jayapura' });
-    };
+    // Dulu `parseWaktuToko(dateStr)`: string kanonik berspasi menjadi Invalid Date
+    // di Safari/iPhone, sehingga saringan tanggal rusak total di sana.
+    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+    const getWITDateStr = (dateStr: string) => hariToko(dateStr);
 
     // Get selected customer
     const selectedCustomer = useMemo(() => {
@@ -81,12 +134,12 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
     const getExactTimestamp = (item: any): number => {
         if (item.createdAt) {
             const createdStr = typeof item.createdAt === 'string' ? item.createdAt.replace(' ', 'T') : item.createdAt;
-            const createdTime = new Date(createdStr).getTime();
+            const createdTime = parseWaktuToko(createdStr).getTime();
             if (!isNaN(createdTime) && createdTime > 0) return createdTime;
         }
         if (item.date) {
             const dateStr = typeof item.date === 'string' ? item.date.replace(' ', 'T') : item.date;
-            const time = new Date(dateStr).getTime();
+            const time = parseWaktuToko(dateStr).getTime();
             if (!isNaN(time) && time > 0) return time;
         }
         if (item.id) {
@@ -96,26 +149,17 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
         return 0;
     };
 
+    const saringan = useMemo(
+        () => ({ customerId: selectedCustomerId, category: selectedCategory, search: searchQuery, categories }),
+        [selectedCustomerId, selectedCategory, searchQuery, categories],
+    );
+
     // Filter Logic
     const filteredTransactions = useMemo(() => {
         let items = [...transactions];
 
-        // Filter by customer
-        if (selectedCustomerId) {
-            items = items.filter(t => t.customerId === selectedCustomerId);
-        }
-
-        // Filter by category
-        if (selectedCategory) {
-            items = items.filter(t =>
-                t.items?.some(item => {
-                    const catName = (item.categoryName && item.categoryName.trim())
-                        ? item.categoryName.trim()
-                        : (categories.find(c => c.id === item.categoryId)?.name || 'Tanpa Unit Usaha');
-                    return catName.toLowerCase() === selectedCategory.toLowerCase() || item.categoryId === selectedCategory;
-                })
-            );
-        }
+        // Pelanggan, unit usaha, dan pencarian — lihat cocokSaringan().
+        items = items.filter(t => cocokSaringan(t, saringan));
 
         // Date Filter
         if (startDate || endDate) {
@@ -125,18 +169,6 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                 if (endDate && itemDateStr > endDate) return false;
                 return true;
             });
-        }
-
-        // Search
-        if (searchQuery) {
-            const query = searchQuery.toLowerCase();
-            items = items.filter(t =>
-                t.id.toLowerCase().includes(query) ||
-                (t.invoiceNumber && t.invoiceNumber.toLowerCase().includes(query)) ||
-                t.customerName.toLowerCase().includes(query) ||
-                t.cashierName.toLowerCase().includes(query) ||
-                t.items?.some(i => i.name.toLowerCase().includes(query) || (i.categoryName && i.categoryName.toLowerCase().includes(query)))
-            );
         }
 
         // Sort (Waktu/Jam Paling Terbaru di Atas - Descending)
@@ -152,7 +184,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
         });
 
         return items;
-    }, [transactions, selectedCustomerId, selectedCategory, startDate, endDate, searchQuery, currentUser, categories]);
+    }, [transactions, saringan, startDate, endDate, currentUser]);
 
     const visibleTransactions = useMemo(() => filteredTransactions.slice(0, visibleCount), [filteredTransactions, visibleCount]);
 
@@ -254,6 +286,31 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
 
         return { totalSales, totalPaid, totalDebt };
     }, [filteredTransactions]);
+
+    /**
+     * Sisa piutang SEMUA WAKTU untuk pelanggan/unit usaha/pencarian yang
+     * dipilih — sengaja tidak mengikuti rentang tanggal.
+     *
+     * totals.totalDebt di atas mengikuti rentang, dan memang harus begitu:
+     * ia dipakai di cetakan laporan periode dan di bawah tabel, di mana
+     * angkanya harus sama dengan jumlah kolom Piutang yang tampil. Tapi
+     * kartu "Sisa Piutang Pelanggan" menjawab pertanyaan lain — berapa
+     * utang orang ini sekarang. Kalau mengikuti rentang bawaan 30 hari,
+     * kartu itu diam-diam berhenti menghitung utang bulan lalu, dan kasir
+     * yang menagih akan menagih terlalu sedikit.
+     *
+     * Datanya tersedia karena getDataRentang menyertakan seluruh piutang
+     * yang belum lunas.
+     */
+    const piutangSemuaWaktu = useMemo(() => {
+        const belumLunas = transactions
+            .filter(t => t.paymentStatus !== PaymentStatus.PAID)
+            .filter(t => cocokSaringan(t, saringan));
+        return {
+            jumlah: belumLunas.reduce((sum, t) => sum + (t.totalAmount - t.amountPaid), 0),
+            transaksi: belumLunas.length,
+        };
+    }, [transactions, saringan]);
 
     const handleDeleteTransaction = async (transactionId: string) => {
         if (!confirm('Yakin ingin menghapus transaksi ini? Stok barang akan otomatis dikembalikan ke inventaris toko dan catatan pendapatan/arus kas terkait akan disesuaikan.')) return;
@@ -391,7 +448,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     ${buildReportLetterhead('Riwayat Transaksi Pelanggan')}
                     <div class="summary">
                         <p><strong>Pelanggan:</strong> ${selectedCustomer?.name || 'Semua Pelanggan'}</p>
-                        <p><strong>Periode:</strong> ${startDate ? new Date(startDate).toLocaleDateString('id-ID') : 'Semua'} - ${endDate ? new Date(endDate).toLocaleDateString('id-ID') : 'Semua'}</p>
+                        <p><strong>Periode:</strong> ${startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }) : 'Semua'} - ${endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE }) : 'Semua'}</p>
                         <p><strong>Total Penjualan:</strong> ${formatIDR(totals.totalSales)}</p>
                         <p><strong>Total Dibayar:</strong> ${formatIDR(totals.totalPaid)}</p>
                         <p><strong>Total Piutang:</strong> ${formatIDR(totals.totalDebt)}</p>
@@ -548,9 +605,9 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                 <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                     <div>
                         <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Sisa Piutang Pelanggan</p>
-                        <h3 className="text-lg font-extrabold text-rose-600 mt-1">{formatIDR(totals.totalDebt)}</h3>
+                        <h3 className="text-lg font-extrabold text-rose-600 mt-1">{formatIDR(piutangSemuaWaktu.jumlah)}</h3>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                            {filteredTransactions.filter(t => t.paymentStatus !== PaymentStatus.PAID).length} Transaksi Belum Lunas
+                            {piutangSemuaWaktu.transaksi} Transaksi Belum Lunas · semua waktu
                         </p>
                     </div>
                     <div className="max-md:hidden p-3 bg-rose-50 text-rose-600 rounded-xl shrink-0">
@@ -622,7 +679,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {startDate ? new Date(startDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="startDate"
@@ -637,7 +694,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     <span className="text-slate-400">-</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
-                            {endDate ? new Date(endDate).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
+                            {endDate ? parseWaktuToko(endDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
                         </span>
                         <input
                             id="endDate"
@@ -649,15 +706,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                         />
                         <Calendar size={14} className="absolute right-2 text-slate-400 pointer-events-none" />
                     </div>
-                    {(startDate || endDate) && (
-                        <button
-                            onClick={() => { setStartDate(''); setEndDate(''); }}
-                            className="p-1 text-slate-400 hover:text-slate-600 bg-slate-200 rounded ml-1"
-                            title="Reset Tanggal"
-                        >
-                            <RotateCcw size={14} />
-                        </button>
-                    )}
+                    <TombolRentang rentang={rentang} />
                 </div>
 
                 {/* Search Input */}
@@ -1163,8 +1212,8 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                                                 <div key={i} className="flex justify-between border-b border-orange-200 last:border-0 pb-2">
                                                     <div>
                                                         <div className="flex gap-1 text-xs text-slate-500">
-                                                            <span>{new Date(ret.date).toLocaleDateString('id-ID')}</span>
-                                                            <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{new Date(ret.date).toLocaleTimeString('id-ID')}</span>
+                                                            <span>{parseWaktuToko(ret.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
+                                                            <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{parseWaktuToko(ret.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                         </div>
                                                         <span className="text-slate-700 block font-medium">Retur #{ret.id.substring(0, 6)}</span>
                                                         <div className="text-xs text-slate-500 mt-1">
@@ -1197,7 +1246,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                                                     <div className="flex justify-between items-center cursor-pointer hover:bg-primary/10 p-2 rounded transition-colors" onClick={() => setDetailTransaction(originalTx)}>
                                                         <div>
                                                             <div className="flex gap-1 text-xs text-slate-500">
-                                                                <span>{new Date(originalTx.date).toLocaleDateString('id-ID')}</span>
+                                                                <span>{parseWaktuToko(originalTx.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                                             </div>
                                                             <span className="text-slate-700 font-bold block">#{originalTx.id.substring(0, 8)}</span>
                                                             <span className="text-xs text-slate-600">Total: {formatIDR(originalTx.totalAmount)}</span>
@@ -1223,8 +1272,8 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                                     <div key={i} className="flex justify-between border-b border-slate-200 last:border-0 pb-1">
                                         <div>
                                             <div className="flex gap-1 text-xs text-slate-500">
-                                                <span>{new Date(ph.date).toLocaleDateString('id-ID')}</span>
-                                                <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{new Date(ph.date).toLocaleTimeString('id-ID')}</span>
+                                                <span>{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
+                                                <span className="font-mono bg-slate-200 px-1 rounded text-[10px]">{parseWaktuToko(ph.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE })}</span>
                                             </div>
                                             <span className="text-slate-700 block">{ph.note || 'Pembayaran'} ({ph.method})</span>
                                             {(() => {

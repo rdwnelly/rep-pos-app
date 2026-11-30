@@ -4,7 +4,7 @@ import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, R
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { TravelAgent, TravelBookingCommission, CommissionMethod, CommissionStatus, PaymentMethod, User, StoreSettings, BankAccount } from '../types';
-import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel, generateId } from '../utils';
+import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel, generateId, hariToko, toCanonicalDay, parseWaktuToko, bagianWaktuToko } from '../utils';
 import { ConfirmationModal } from '../components/ui/ConfirmationModal';
 import {
   BadgePercent, Users, Plus, Search, Filter, RotateCcw, X, Eye, Printer,
@@ -71,9 +71,9 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
   const [activeTab, setActiveTab] = useState<'targets' | 'commissions' | 'agents'>('targets');
 
   // Month & Year Filter for Targets Tab
-  const today = new Date();
-  const [targetMonth, setTargetMonth] = useState(today.getMonth());
-  const [targetYear, setTargetYear] = useState(today.getFullYear());
+  // Bulan & tahun berjalan menurut WIT.
+  const [targetMonth, setTargetMonth] = useState(() => bagianWaktuToko().bulan);
+  const [targetYear, setTargetYear] = useState(() => bagianWaktuToko().tahun);
 
   const months = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -149,7 +149,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
     touristName: '',
     paxCount: 1,
     tourPackage: '',
-    departureDate: new Date().toISOString().split('T')[0],
+    departureDate: toCanonicalDay(),
     totalSales: 0,
     commissionMethod: CommissionMethod.PERCENTAGE,
     commissionRate: 10,
@@ -159,7 +159,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
 
   // Disbursement Form State
   const [disbursementForm, setDisbursementForm] = useState({
-    paymentDate: new Date().toISOString().split('T')[0],
+    paymentDate: toCanonicalDay(),
     paymentMethod: PaymentMethod.CASH,
     bankId: '',
     notes: ''
@@ -170,11 +170,8 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
   }, []);
 
   // Helper WIT Date string
-  const getWITDateStr = (dateStr: string) => {
-    if (!dateStr) return '';
-    const date = new Date(dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T'));
-    return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jayapura' });
-  };
+  // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+  const getWITDateStr = (dateStr: string) => hariToko(dateStr);
 
   // Automated Commission Calculator for Form
   const calculatedCommissionValue = useMemo(() => {
@@ -201,8 +198,8 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
       const agentCommissions = commissions.filter(c => {
         if (c.agentId !== agent.id) return false;
         if (!c.departureDate) return false;
-        const d = new Date(c.departureDate);
-        return d.getMonth() === targetMonth && d.getFullYear() === targetYear;
+        const { bulan, tahun } = bagianWaktuToko(c.departureDate);
+        return bulan === targetMonth && tahun === targetYear;
       });
 
       const totalSalesBrought = agentCommissions.reduce((sum, c) => sum + (c.totalSales || 0), 0);
@@ -358,7 +355,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
       );
     }
 
-    return items.sort((a, b) => new Date(b.departureDate).getTime() - new Date(a.departureDate).getTime());
+    return items.sort((a, b) => parseWaktuToko(b.departureDate).getTime() - parseWaktuToko(a.departureDate).getTime());
   }, [commissions, startDate, endDate, statusFilter, agentFilter, searchQuery]);
 
   // Filtered Agents List
@@ -468,7 +465,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
         touristName: '',
         paxCount: 1,
         tourPackage: 'Belanja Oleh-oleh Wisatawan',
-        departureDate: new Date().toISOString().split('T')[0],
+        departureDate: toCanonicalDay(),
         totalSales: 0,
         commissionMethod: firstAgent?.commissionMethod || CommissionMethod.PERCENTAGE,
         commissionRate: firstAgent?.commissionRate || 10,
@@ -498,7 +495,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
       touristName: commissionForm.touristName.trim(),
       paxCount: Number(commissionForm.paxCount) || 1,
       tourPackage: commissionForm.tourPackage.trim(),
-      departureDate: commissionForm.departureDate || new Date().toISOString().split('T')[0],
+      departureDate: commissionForm.departureDate || toCanonicalDay(),
       totalSales: Number(commissionForm.totalSales) || 0,
       commissionMethod: commissionForm.commissionMethod || CommissionMethod.PERCENTAGE,
       commissionRate: Number(commissionForm.commissionRate) || 0,
@@ -534,7 +531,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
   const handleOpenDisbursementModal = (commission: TravelBookingCommission) => {
     setDisbursingCommission(commission);
     setDisbursementForm({
-      paymentDate: new Date().toISOString().split('T')[0],
+      paymentDate: toCanonicalDay(),
       paymentMethod: PaymentMethod.CASH,
       bankId: banks.length > 0 ? banks[0].id : '',
       notes: ''
