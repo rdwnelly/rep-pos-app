@@ -76,3 +76,6 @@ Desktop.ini
 
 # Claude Code: pengaturan & izin personal (jangan di-commit)
 .claude/settings.local.json
+
+# Vercel CLI (penautan proyek lokal)
+.vercel
