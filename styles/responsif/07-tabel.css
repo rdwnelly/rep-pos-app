@@ -1,0 +1,29 @@
+/* ==========================================================================
+   07 · TABEL — tabel data di layar HP
+   ==========================================================================
+   Tabel lebar sebaiknya diganti DAFTAR (.daftar-baris) di HP, dan tabelnya
+   hanya ditampilkan mulai md:  <table className="hidden md:table">.
+   Untuk tabel yang tetap tampil di HP, aturan di bawah membuatnya padat.
+   ========================================================================== */
+
+/* Tabel data padat di HP.
+   Padding bawaan tiap sel membuat baris jadi tinggi, sehingga satu layar
+   HP hanya memuat tiga-empat baris data.
+
+   Dikecualikan: .report-table dan .ba-table, yakni tabel di dalam
+   pratinjau dokumen A4 Berita Acara dan Laporan Bulanan. Ukurannya
+   mengikuti lembar cetak, bukan layar. */
+@media screen and (max-width: 767px) {
+
+    table:not(.report-table):not(.ba-table) th,
+    table:not(.report-table):not(.ba-table) td {
+        padding-top: 0.375rem !important;
+        padding-bottom: 0.375rem !important;
+    }
+}
+
+/* Wadah tabel yang boleh digeser ke samping di HP tanpa memotong isi */
+.tabel-geser {
+    @apply w-full overflow-x-auto rounded-xl border border-slate-200;
+    -webkit-overflow-scrolling: touch;
+}

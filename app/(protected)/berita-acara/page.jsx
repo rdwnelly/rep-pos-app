@@ -12,11 +12,14 @@ import { StatTile } from "../../../components/Bento";
 import {
     Plus, PlusCircle, Trash2, Info, Save, Archive, FileText, X, Printer, Eye,
     FolderPlus, Download, Loader2, CheckCircle2, RefreshCw, AlertCircle, Sparkles, Check,
-    CloudUpload, CheckCheck, ArrowLeft, Calendar, User, MapPin, Lock, Search
+    CloudUpload, CheckCheck, ArrowLeft, Calendar, User, MapPin, Lock, Search,
+    ChevronRight
 } from "lucide-react";
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
 
+import { InputNominal } from "../../../components/InputNominal";
+import { BarisAksi, JudulHalaman, TabHalaman } from "../../../components/responsif";
 const WhatsAppIcon = ({ size = 16 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
         <path d="M12.012 2c-5.506 0-9.989 4.478-9.99 9.984a9.932 9.932 0 001.332 4.982L2 22l5.237-1.343a9.96 9.96 0 004.775 1.216h.004c5.505 0 9.988-4.478 9.989-9.984 0-2.667-1.037-5.176-2.922-7.062A9.923 9.923 0 0012.012 2zm5.834 14.164c-.247.692-1.246 1.34-1.745 1.408-.475.064-1.077.096-1.724-.112-.417-.133-.96-.31-1.666-.615-2.949-1.272-4.869-4.28-5.016-4.476-.146-.197-1.196-1.591-1.196-3.036 0-1.445.758-2.158 1.026-2.45.247-.269.544-.336.726-.336.183 0 .366.002.525.009.17.008.396-.065.62.472.247.592.84 2.052.913 2.2.073.149.122.323.024.518-.098.196-.147.32-.293.491-.146.172-.307.385-.438.518-.146.147-.298.307-.128.598.17.292.756 1.248 1.626 2.024 1.12.998 2.062 1.308 2.355 1.455.293.147.464.123.635-.073.17-.197.733-.853.929-1.147.196-.293.391-.245.659-.147.269.098 1.708.805 2.001.951.293.147.488.221.561.344.073.123.073.715-.174 1.407z" />
@@ -1880,6 +1883,31 @@ export default function BeritaAcaraPage() {
     const totalAllSales = totalSalesTunai + totalSalesQR;
     const totalPengeluaran = currentExpenseRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
     const netto = totalSalesTunai - totalPengeluaran;
+
+    // Ringkasan setoran untuk layar HP: satu kartu menggantikan lima ubin
+    // angka (dan kartu "Wajib Disetor" kedua yang dulu ada di bawah).
+    // Angka yang dicocokkan dengan uang fisik ditaruh paling besar.
+    const renderRingkasanHp = () => (
+        <div className="md:hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 print:hidden">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Wajib Disetor (Kas Fisik)</p>
+            <p className="text-2xl font-black text-amber-700 tabular-nums leading-tight mt-0.5">{formatIDR(netto)}</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Tunai dikurangi pengeluaran · non-tunai tidak disetor</p>
+            <dl className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-100">
+                <div className="min-w-0">
+                    <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Tunai</dt>
+                    <dd className="text-xs font-extrabold text-slate-800 tabular-nums truncate">{formatIDR(totalSalesTunai)}</dd>
+                </div>
+                <div className="min-w-0">
+                    <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Non-Tunai</dt>
+                    <dd className="text-xs font-extrabold text-purple-700 tabular-nums truncate">{formatIDR(totalSalesQR)}</dd>
+                </div>
+                <div className="min-w-0">
+                    <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Pengeluaran</dt>
+                    <dd className="text-xs font-extrabold text-rose-600 tabular-nums truncate">{formatIDR(totalPengeluaran)}</dd>
+                </div>
+            </dl>
+        </div>
+    );
     const totalLabaNetto = (totalProfitTunai + totalProfitQR) - totalPengeluaran;
 
     // Helper to render official printable 2-page A4 document
@@ -2552,53 +2580,25 @@ export default function BeritaAcaraPage() {
     return (
         <div className="min-h-screen print:min-h-0 print:h-auto print:overflow-visible bg-slate-100 p-2 md:p-6 lg:p-8 print:bg-white print:p-0">
             {/* Header Title & Navigation Bar (Hidden on Print) */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 pb-4 mb-3 md:mb-6 print:hidden">
-                <div>
-                    <h1 className="text-base md:text-2xl font-bold text-slate-800 flex items-center gap-2">
-                        <FileText className="text-amber-600" />
-                        Berita Acara & Laporan Setoran Sesi
-                    </h1>
-                    <p className="text-slate-500 text-sm mt-1">Rekapitulasi resmi pendapatan penjualan, pengeluaran operasional, dan setoran kasir</p>
-                </div>
-
-                <div className="flex flex-wrap gap-2 py-1 px-1 bg-white border border-slate-200 rounded-xl shadow-sm">
-                    <button
-                        onClick={() => { setActiveTab('input'); setViewingArchive(null); }}
-                        className={`flex items-center gap-2 px-4 py-2 font-bold text-xs rounded-lg transition-all ${activeTab === 'input' && !viewingArchive
-                            ? 'bg-amber-600 text-white shadow-md'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                            }`}
-                    >
-                        <Plus size={15} /> Form Berita Acara
-                    </button>
-                    <button
-                        onClick={() => { setActiveTab('archives'); setViewingArchive(null); }}
-                        className={`flex items-center gap-2 px-4 py-2 font-bold text-xs rounded-lg transition-all ${activeTab === 'archives' && !viewingArchive
-                            ? 'bg-amber-600 text-white shadow-md'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                            }`}
-                    >
-                        <Archive size={15} /> Daftar Arsip ({archives.length})
-                    </button>
-                    {(activeTab === 'view_archive' || viewingArchive) && viewingArchive && (
-                        <div className="flex items-center bg-amber-600 text-white rounded-lg shadow-md pl-3 pr-1.5 py-1 text-xs font-bold gap-1.5 animate-fadeIn">
-                            <span className="flex items-center gap-1 truncate max-w-[140px] sm:max-w-[200px]">
-                                <Eye size={13} /> {viewingArchive.title || viewingArchive.date}
-                            </span>
-                            <button
-                                onClick={() => {
-                                    setViewingArchive(null);
-                                    setActiveTab('archives');
-                                }}
-                                className="p-1 hover:bg-amber-700 rounded-md transition-colors text-white"
-                                title="Tutup Tampilan Arsip"
-                            >
-                                <X size={14} />
-                            </button>
-                        </div>
-                    )}
-                </div>
-            </div>
+            <JudulHalaman
+                className="mb-3 md:mb-6"
+                ikon={FileText}
+                judul="Berita Acara & Laporan Setoran Sesi"
+                judulPendek="Berita Acara & Setoran"
+                keterangan="Rekapitulasi resmi pendapatan penjualan, pengeluaran operasional, dan setoran kasir"
+                kanan={
+                    /* Saat sebuah arsip dibuka, tab "Arsip" tetap menyala —
+                       tombol kembali ada di kepala penampil arsip. */
+                    <TabHalaman
+                        nilai={activeTab === 'input' && !viewingArchive ? 'input' : 'archives'}
+                        onChange={(v) => { setActiveTab(v); setViewingArchive(null); }}
+                        pilihan={[
+                            { nilai: 'input', ikon: Plus, label: 'Form Berita Acara', labelPendek: 'Form Hari Ini' },
+                            { nilai: 'archives', ikon: Archive, label: `Daftar Arsip (${archives.length})`, labelPendek: `Arsip (${archives.length})` },
+                        ]}
+                    />
+                }
+            />
 
             {/* ======================================================== */}
             {/* VIEW 1: FORM BERITA ACARA (LIVE DATE ENTRY) */}
@@ -2614,7 +2614,8 @@ export default function BeritaAcaraPage() {
                         Kisinya 5 kolom di laptop, bukan BentoGrid yang 4 kolom,
                         supaya kelima ubin tetap sejajar satu baris seperti
                         sebelum dirombak. */}
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 md:gap-4 print:hidden">
+                    {renderRingkasanHp()}
+                    <div className="hidden md:grid grid-cols-2 lg:grid-cols-5 gap-2.5 md:gap-4 print:hidden">
                         <StatTile
                             tone="accent"
                             className="max-lg:col-span-2 order-first lg:order-none"
@@ -2653,95 +2654,84 @@ export default function BeritaAcaraPage() {
                         />
                     </div>
 
-                    {/* Control Panel (Live Form) */}
-                    <div className="bg-white p-3 md:p-5 rounded-2xl shadow-sm border border-slate-200 print:hidden flex flex-wrap gap-4 items-end text-xs">
-                        <div>
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Tanggal Laporan</label>
-                            <input
-                                type="date"
-                                value={tanggal}
-                                onChange={(e) => {
-                                    setTanggal(e.target.value);
-                                    loadedDateRef.current = null;
-                                }}
-                                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none font-semibold text-slate-800"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Nama Kasir</label>
-                            <input
-                                type="text"
-                                value={kasir}
-                                onChange={(e) => setKasir(e.target.value)}
-                                placeholder="Nama Kasir Tugas"
-                                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none text-slate-800 font-medium"
-                            />
-                        </div>
-
-                        {/* Synchronization Controls & Live Status */}
-                        <div className="flex flex-wrap items-center gap-2">
-                            <button
-                                onClick={() => handleSyncData({ syncCashflow: false })}
-                                disabled={isSyncing}
-                                className="bg-gradient-to-r from-amber-600 via-amber-700 to-amber-800 hover:from-amber-700 hover:to-amber-900 disabled:opacity-60 text-white px-4 py-2 rounded-xl font-bold transition-all shadow-md hover:shadow-lg flex items-center gap-2 text-xs active:scale-95 shrink-0"
-                                title="Sinkronkan seluruh data transaksi penjualan POS untuk tanggal ini agar tidak ada data yang tertinggal"
-                            >
-                                <RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />
-                                <span>{isSyncing ? "Menyinkronkan..." : "Sinkronkan Data POS"}</span>
-                            </button>
-
-                            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-600 font-medium bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 shrink-0 shadow-2xs">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                                <span>Sinkron: <strong className="text-slate-800">{lastSyncedTime}</strong></span>
+                    {/* Control Panel (Live Form)
+                        HP: tanggal & kasir berdampingan, satu baris status,
+                        lalu satu tombol utama (WhatsApp) + menu "⋯".
+                        Desktop: tombol PDF & Cetak tetap tampil langsung. */}
+                    <div className="bg-white p-3 md:p-5 rounded-2xl shadow-sm border border-slate-200 print:hidden flex flex-col md:flex-row md:flex-wrap gap-3 md:gap-4 md:items-end text-xs">
+                        <div className="grid grid-cols-2 gap-2 md:flex md:gap-4">
+                            <div className="min-w-0">
+                                <label className="block text-[10px] md:text-[11px] font-bold text-slate-500 md:text-slate-700 mb-1 uppercase tracking-wider">Tanggal</label>
+                                <input
+                                    type="date"
+                                    value={tanggal}
+                                    onChange={(e) => {
+                                        setTanggal(e.target.value);
+                                        loadedDateRef.current = null;
+                                    }}
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 md:px-3.5 py-2 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none font-semibold text-slate-800"
+                                />
+                            </div>
+                            <div className="min-w-0">
+                                <label className="block text-[10px] md:text-[11px] font-bold text-slate-500 md:text-slate-700 mb-1 uppercase tracking-wider">Nama Kasir</label>
+                                <input
+                                    type="text"
+                                    value={kasir}
+                                    onChange={(e) => setKasir(e.target.value)}
+                                    placeholder="Nama kasir"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 md:px-3.5 py-2 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none text-slate-800 font-medium"
+                                />
                             </div>
                         </div>
 
-                        <div className="ml-auto flex flex-wrap gap-2 sm:gap-3 items-center">
-                            {autoSaveStatus === "saving" && (
-                                <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl flex items-center gap-1.5 font-semibold animate-pulse">
-                                    <Loader2 size={14} className="animate-spin text-amber-600" /> Menyimpan Otomatis...
+                        {/* Status: sinkron terakhir + simpan otomatis, dalam satu baris */}
+                        <div className="flex items-center justify-between md:justify-start gap-2 text-[11px] text-slate-500">
+                            <span className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                                <span className="truncate">
+                                    Sinkron {lastSyncedTime}
+                                    {autoSaveStatus === "saving" && <span className="text-amber-700 font-semibold"> · Menyimpan…</span>}
+                                    {autoSaveStatus === "saved" && <span className="text-emerald-700 font-semibold"> · Tersimpan otomatis</span>}
                                 </span>
-                            )}
-                            {autoSaveStatus === "saved" && (
-                                <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl flex items-center gap-1.5 font-semibold">
-                                    <CheckCircle2 size={14} className="text-emerald-600" /> Otomatis Tersimpan ke Arsip
-                                </span>
-                            )}
+                            </span>
                             <button
-                                onClick={handleDownloadPdf}
-                                disabled={isGeneratingPdf}
-                                className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white px-4 py-2 rounded-xl font-bold transition-colors shadow-md flex items-center gap-1.5 text-xs"
+                                onClick={() => handleSyncData({ syncCashflow: false })}
+                                disabled={isSyncing}
+                                className="flex items-center gap-1.5 px-2.5 md:px-4 py-1.5 md:py-2 rounded-lg md:rounded-xl font-bold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-60 shrink-0"
+                                title="Ambil ulang data penjualan POS (termasuk transaksi susulan) untuk tanggal ini"
                             >
-                                {isGeneratingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                                Download PDF
-                            </button>
-                            <button
-                                onClick={handleShareWhatsApp}
-                                disabled={isGeneratingPdf}
-                                className="bg-[#25D366] hover:bg-[#20ba5a] disabled:bg-green-300 text-white px-4 py-2 rounded-xl font-bold transition-colors shadow-md flex items-center gap-1.5 text-xs active:scale-95"
-                                title="Ekspor PDF Dokumen & Otomatis Buka WhatsApp Web"
-                            >
-                                {isGeneratingPdf ? <Loader2 size={14} className="animate-spin" /> : <WhatsAppIcon size={14} />}
-                                WhatsApp Web
-                            </button>
-                            <button
-                                onClick={handlePrint}
-                                className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl font-bold transition-colors shadow-md flex items-center gap-1.5 text-xs"
-                            >
-                                <Printer size={14} /> Cetak
+                                <RefreshCw size={13} className={isSyncing ? "animate-spin" : ""} />
+                                {isSyncing ? "Sinkron…" : "Sinkron POS"}
                             </button>
                         </div>
+
+                        <BarisAksi
+                            className="md:ml-auto"
+                            utama={{
+                                varian: 'wa',
+                                ikon: isGeneratingPdf ? undefined : WhatsAppIcon,
+                                memuat: isGeneratingPdf,
+                                onClick: handleShareWhatsApp,
+                                title: 'Unduh PDF lalu buka WhatsApp dengan ringkasan setoran',
+                                children: 'Kirim WhatsApp',
+                            }}
+                            lainnya={[
+                                { label: 'Download PDF', ikon: Download, onClick: handleDownloadPdf, disabled: isGeneratingPdf },
+                                { label: 'Cetak', ikon: Printer, onClick: handlePrint },
+                                { label: 'Kelola Akun Biaya', ikon: FolderPlus, onClick: () => setShowCategoryModal(true), diLaptop: 'sembunyi' },
+                            ]}
+                        />
                     </div>
 
                     {/* Sync Feedback Notification Banner */}
                     {syncFeedback && (
-                        <div className={`p-4 rounded-2xl border print:hidden shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition-all duration-300 ${
+                        <div className={`p-3 md:p-4 rounded-2xl border print:hidden shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 md:gap-3 transition-all duration-300 ${
                             syncFeedback.type === 'success' ? 'bg-emerald-50/95 border-emerald-200 text-emerald-950' :
                             syncFeedback.type === 'error' ? 'bg-rose-50/95 border-rose-200 text-rose-950' :
                             'bg-blue-50/95 border-blue-200 text-blue-950'
                         }`}>
                             <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                                <div className={`hidden sm:block p-2 rounded-xl shrink-0 mt-0.5 ${
                                     syncFeedback.type === 'success' ? 'bg-emerald-100 text-emerald-700' :
                                     syncFeedback.type === 'error' ? 'bg-rose-100 text-rose-700' :
                                     'bg-blue-100 text-blue-700'
@@ -2785,53 +2775,28 @@ export default function BeritaAcaraPage() {
 
                     {/* Modern Expense Input Section */}
                     <div className="bg-white p-3 sm:p-5 rounded-xl sm:rounded-2xl shadow-sm print:hidden border border-slate-200">
-                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                                        <FileText size={16} className="text-amber-600" />
-                                        Input Rincian Pengeluaran Operasional
-                                    </h3>
-                                    {autoSaveStatus === "saving" ? (
-                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full animate-pulse">
-                                            <RefreshCw size={11} className="animate-spin" /> Menyimpan ke Firebase...
-                                        </span>
-                                    ) : (
-                                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                                            <CheckCircle2 size={11} className="text-emerald-600" /> Tersimpan di Firebase (Auto-Sync)
-                                        </span>
+                        <div className="flex justify-between items-center mb-3 md:mb-4 gap-3">
+                            <div className="min-w-0">
+                                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                    <FileText size={16} className="text-amber-600 shrink-0" />
+                                    <span className="md:hidden">Pengeluaran Operasional</span>
+                                    <span className="hidden md:inline">Input Rincian Pengeluaran Operasional</span>
+                                    {customExpenses.length > 0 && (
+                                        <span className="text-[10px] font-bold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">{customExpenses.length}</span>
                                     )}
-                                </div>
-                                <p className="text-xs text-slate-500 mt-0.5">Tabel ini tersimpan ke Cloud Firebase dan dapat langsung dilihat di semua perangkat kasir/admin.</p>
+                                </h3>
+                                <p className="hidden md:block text-xs text-slate-500 mt-0.5">Tersimpan otomatis ke cloud dan langsung terlihat di semua perangkat kasir/admin.</p>
                             </div>
-                            <div className="flex flex-wrap gap-2 items-center">
-                                <button
-                                    onClick={handleSaveExpensesToCloud}
-                                    disabled={isSavingExpenses}
-                                    className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 disabled:cursor-not-allowed text-white border border-emerald-600 px-4 py-2 rounded-xl transition-all shadow-sm shrink-0"
-                                    title="Simpan data rincian pengeluaran langsung ke Firebase Cloud agar sinkron ke perangkat lain"
-                                >
-                                    {isSavingExpenses ? (
-                                        <>
-                                            <Loader2 size={15} className="animate-spin" /> Menyimpan ke Cloud...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <CloudUpload size={15} /> Simpan Data Pengeluaran (Cloud)
-                                        </>
-                                    )}
-                                </button>
-                                <button
-                                    onClick={() => setShowCategoryModal(true)}
-                                    className="flex items-center gap-1.5 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-3.5 py-2 rounded-xl transition-colors shadow-sm shrink-0"
-                                >
-                                    <FolderPlus size={15} className="text-amber-700" /> Kelola Akun Biaya
-                                </button>
-                            </div>
+                            <button
+                                onClick={() => setShowCategoryModal(true)}
+                                className="hidden md:flex items-center gap-1.5 text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-3.5 py-2 rounded-xl transition-colors shadow-sm shrink-0"
+                            >
+                                <FolderPlus size={15} className="text-amber-700" /> Kelola Akun Biaya
+                            </button>
                         </div>
 
                         {expenseSaveFeedback && (
-                            <div className={`p-3.5 mb-4 rounded-xl flex items-center justify-between gap-3 text-xs font-medium border ${
+                            <div className={`p-2.5 md:p-3.5 mb-3 md:mb-4 rounded-xl flex items-center justify-between gap-2 md:gap-3 text-xs font-medium border ${
                                 expenseSaveFeedback.type === 'success'
                                     ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                                     : 'bg-red-50 text-red-900 border-red-200'
@@ -2857,101 +2822,83 @@ export default function BeritaAcaraPage() {
                             Tabel 6 kolom di bawah punya lebar tetap ±640px,
                             sehingga di layar sempit berubah jadi tabel yang
                             harus digeser-geser dengan kolom input berdesakan. */}
-                        <div className="md:hidden space-y-2.5">
+                        <div className="md:hidden space-y-2">
                             {customExpenses.length === 0 && (
-                                <p className="text-center text-xs text-slate-400 py-3 md:py-6 border border-dashed border-slate-200 rounded-xl">
-                                    Belum ada rincian pengeluaran.
+                                <p className="text-center text-xs text-slate-400 py-3 border border-dashed border-slate-200 rounded-xl">
+                                    Belum ada pengeluaran. Ketuk &ldquo;Tambah&rdquo; di bawah.
                                 </p>
                             )}
                             {customExpenses.map((exp, idx) => (
-                                <div key={exp.id} className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-                                    <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-100">
-                                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                                            Pengeluaran {idx + 1}
-                                        </span>
+                                <div key={exp.id} className="border border-slate-200 rounded-xl p-2.5 space-y-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="w-5 h-5 rounded-full bg-slate-100 text-[10px] font-bold text-slate-500 flex items-center justify-center shrink-0">{idx + 1}</span>
+                                        <select
+                                            aria-label={`Akun biaya pengeluaran ${idx + 1}`}
+                                            className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-2.5 py-2 outline-none focus:ring-2 focus:ring-amber-500 font-medium text-slate-700"
+                                            value={exp.category}
+                                            onChange={(e) => handleCategorySelect(exp.id, e.target.value)}
+                                        >
+                                            <optgroup label="Pilih Akun Biaya">
+                                                {categoryOptions.map(cat => (
+                                                    <option key={cat} value={cat}>{cat}</option>
+                                                ))}
+                                                {exp.category && !categoryOptions.includes(exp.category) && (
+                                                    <option value={exp.category}>{exp.category}</option>
+                                                )}
+                                            </optgroup>
+                                            <optgroup label="Opsi Tambahan">
+                                                <option value="__ADD_NEW__">➕ + Tambah Akun Biaya Baru...</option>
+                                            </optgroup>
+                                        </select>
                                         <button
                                             onClick={() => removeCustomExpense(exp.id)}
-                                            className="p-1.5 -mr-1 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                                            title="Hapus"
+                                            className="p-2 -mr-1 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                                            aria-label={`Hapus pengeluaran ${idx + 1}`}
                                         >
-                                            <Trash2 size={15} />
+                                            <Trash2 size={16} />
                                         </button>
                                     </div>
 
-                                    <div className="p-3 space-y-2.5">
-                                        <div>
-                                            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">Akun Biaya</label>
-                                            <select
-                                                className="w-full bg-white border border-gray-300 rounded-lg px-3 py-2.5 outline-none focus:ring-2 focus:ring-amber-500 text-sm font-medium text-gray-700"
-                                                value={exp.category}
-                                                onChange={(e) => handleCategorySelect(exp.id, e.target.value)}
-                                            >
-                                                <optgroup label="Pilih Akun Biaya">
-                                                    {categoryOptions.map(cat => (
-                                                        <option key={cat} value={cat}>{cat}</option>
-                                                    ))}
-                                                    {exp.category && !categoryOptions.includes(exp.category) && (
-                                                        <option value={exp.category}>{exp.category}</option>
-                                                    )}
-                                                </optgroup>
-                                                <optgroup label="Opsi Tambahan">
-                                                    <option value="__ADD_NEW__">➕ + Tambah Akun Biaya Baru...</option>
-                                                </optgroup>
-                                            </select>
-                                        </div>
+                                    <input
+                                        type="text"
+                                        aria-label="Keterangan"
+                                        placeholder="Keterangan pengeluaran..."
+                                        className="w-full border border-slate-200 rounded-lg px-2.5 py-2 outline-none focus:ring-2 focus:ring-amber-500"
+                                        value={exp.keterangan}
+                                        onChange={(e) => updateCustomExpense(exp.id, 'keterangan', e.target.value)}
+                                    />
 
-                                        <div>
-                                            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">Keterangan</label>
-                                            <input
-                                                type="text"
-                                                placeholder="Keterangan pengeluaran..."
-                                                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 outline-none focus:ring-2 focus:ring-amber-500 text-sm"
-                                                value={exp.keterangan}
-                                                onChange={(e) => updateCustomExpense(exp.id, 'keterangan', e.target.value)}
-                                            />
-                                        </div>
-
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <div>
-                                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">Qty</label>
-                                                <input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    placeholder="0"
-                                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 outline-none focus:ring-2 focus:ring-amber-500 text-sm text-center"
-                                                    value={exp.qty}
-                                                    onChange={(e) => updateCustomExpense(exp.id, 'qty', e.target.value)}
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">Harga Satuan</label>
-                                                <input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    placeholder="0"
-                                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 outline-none focus:ring-2 focus:ring-amber-500 text-sm text-right"
-                                                    value={exp.harga}
-                                                    onChange={(e) => updateCustomExpense(exp.id, 'harga', e.target.value)}
-                                                />
-                                            </div>
-                                        </div>
-
-                                        <div className="pt-1 border-t border-dashed border-slate-200">
-                                            <label className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block mb-1">
-                                                Total {(Number(exp.qty) > 0 && Number(exp.harga) > 0) && <span className="font-normal normal-case text-slate-400">· terisi otomatis</span>}
-                                            </label>
+                                    {/* Qty × Harga = Total dalam satu baris */}
+                                    <div className="grid grid-cols-[3.5rem_1fr_1fr] gap-1.5">
+                                        <label className="min-w-0">
+                                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">Qty</span>
                                             <input
                                                 type="number"
                                                 inputMode="numeric"
                                                 placeholder="0"
-                                                className="w-full border border-amber-300 bg-amber-50/60 rounded-lg px-3 py-2.5 outline-none focus:ring-2 focus:ring-amber-500 text-base text-right font-extrabold text-gray-900"
-                                                value={exp.total}
-                                                onChange={(e) => updateCustomExpense(exp.id, 'total', e.target.value)}
+                                                className="w-full border border-slate-200 rounded-lg px-1.5 py-2 outline-none focus:ring-2 focus:ring-amber-500 text-center"
+                                                value={exp.qty}
+                                                onChange={(e) => updateCustomExpense(exp.id, 'qty', e.target.value)}
                                             />
-                                            {Number(exp.total) > 0 && (
-                                                <p className="text-[11px] text-slate-500 mt-1 text-right">{formatIDR(Number(exp.total))}</p>
-                                            )}
-                                        </div>
+                                        </label>
+                                        <label className="min-w-0">
+                                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">Harga</span>
+                                            <InputNominal
+                                                placeholder="0"
+                                                className="w-full border border-slate-200 rounded-lg px-2 py-2 outline-none focus:ring-2 focus:ring-amber-500 text-right"
+                                                value={exp.harga}
+                                                onChange={(d) => updateCustomExpense(exp.id, 'harga', d)}
+                                            />
+                                        </label>
+                                        <label className="min-w-0">
+                                            <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 block mb-0.5">Total</span>
+                                            <InputNominal
+                                                placeholder="0"
+                                                className="w-full border border-amber-300 bg-amber-50/60 rounded-lg px-2 py-2 outline-none focus:ring-2 focus:ring-amber-500 text-right font-extrabold text-slate-900"
+                                                value={exp.total}
+                                                onChange={(d) => updateCustomExpense(exp.id, 'total', d)}
+                                            />
+                                        </label>
                                     </div>
                                 </div>
                             ))}
@@ -3010,21 +2957,19 @@ export default function BeritaAcaraPage() {
                                                 />
                                             </td>
                                             <td className="p-2">
-                                                <input
-                                                    type="number"
+                                                <InputNominal
                                                     placeholder="0"
                                                     className="w-full border border-gray-300 rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-amber-500 text-sm text-right"
                                                     value={exp.harga}
-                                                    onChange={(e) => updateCustomExpense(exp.id, 'harga', e.target.value)}
+                                                    onChange={(d) => updateCustomExpense(exp.id, 'harga', d)}
                                                 />
                                             </td>
                                             <td className="p-2">
-                                                <input
-                                                    type="number"
+                                                <InputNominal
                                                     placeholder="0"
                                                     className="w-full border border-gray-300 rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-amber-500 text-sm text-right font-bold text-gray-800"
                                                     value={exp.total}
-                                                    onChange={(e) => updateCustomExpense(exp.id, 'total', e.target.value)}
+                                                    onChange={(d) => updateCustomExpense(exp.id, 'total', d)}
                                                 />
                                             </td>
                                             <td className="p-2 text-center">
@@ -3041,31 +2986,25 @@ export default function BeritaAcaraPage() {
                                 </tbody>
                             </table>
                         </div>
-                        <div className="mt-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                        <div className="mt-3 md:mt-4 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 md:gap-4">
+                            <div className="grid grid-cols-2 sm:flex gap-2">
                                 <button
                                     onClick={addCustomExpense}
-                                    className="flex items-center justify-center gap-2 text-sm font-medium text-white bg-slate-800 hover:bg-slate-700 px-4 py-3 sm:py-2.5 rounded-xl transition-colors shadow-sm"
+                                    className="flex items-center justify-center gap-1.5 text-xs md:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-3 md:px-4 py-2.5 rounded-xl transition-colors"
                                 >
-                                    <Plus size={16} /> Tambah Pengeluaran
+                                    <Plus size={16} /> Tambah
                                 </button>
                                 <button
                                     onClick={handleSaveExpensesToCloud}
                                     disabled={isSavingExpenses}
-                                    className="flex items-center justify-center gap-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 disabled:cursor-not-allowed px-4 py-3 sm:py-2.5 rounded-xl transition-all shadow-sm"
+                                    className="flex items-center justify-center gap-1.5 text-xs md:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 disabled:cursor-not-allowed px-3 md:px-4 py-2.5 rounded-xl transition-all shadow-sm"
+                                    title="Data juga tersimpan otomatis; tombol ini memastikan tersimpan sekarang dan menampilkan hasilnya"
                                 >
-                                    {isSavingExpenses ? (
-                                        <>
-                                            <Loader2 size={16} className="animate-spin" /> Menyimpan ke Cloud...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <CloudUpload size={16} /> Simpan Data Pengeluaran
-                                        </>
-                                    )}
+                                    {isSavingExpenses ? <Loader2 size={16} className="animate-spin" /> : <CloudUpload size={16} />}
+                                    {isSavingExpenses ? "Menyimpan..." : "Simpan"}
                                 </button>
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-gray-600 bg-blue-50 px-3.5 py-2 rounded-xl border border-blue-100">
+                            <div className="hidden md:flex items-center gap-2 text-xs text-gray-600 bg-blue-50 px-3.5 py-2 rounded-xl border border-blue-100">
                                 <Info size={15} className="text-blue-500 flex-shrink-0" />
                                 <span>Akun biaya yang sama akan dikelompokkan otomatis di halaman cetak.</span>
                             </div>
@@ -3075,7 +3014,7 @@ export default function BeritaAcaraPage() {
                     {/* Printable Document Preview Area (Editable Live Form) */}
                     {/* Rincian ringkas khusus layar HP — agar karyawan tidak
                         perlu membuka dokumen A4 hanya untuk melihat angkanya. */}
-                    <div className="lg:hidden print:hidden space-y-2.5">
+                    <div className="lg:hidden print:hidden space-y-2">
                         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                             <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">Pendapatan Unit Usaha</span>
@@ -3121,36 +3060,23 @@ export default function BeritaAcaraPage() {
                             </div>
                         )}
 
-                        <div className="bg-gradient-to-br from-amber-500 to-amber-600 rounded-xl p-3.5 shadow-md text-white">
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-100">Wajib Disetor (Kas Fisik)</p>
-                            <p className="text-2xl font-black mt-0.5 tabular-nums">{formatIDR(netto)}</p>
-                            <p className="text-[10px] text-amber-100/90 mt-1 leading-snug">
-                                Penjualan tunai {formatIDR(totalSalesTunai)} dikurangi pengeluaran {formatIDR(totalPengeluaran)}.
-                                Penjualan non-tunai tidak ikut disetor.
-                            </p>
-                        </div>
                     </div>
 
                     {/* Dokumen A4: tampil penuh di desktop, dilipat di HP */}
                     <div className="print:hidden lg:hidden">
                         <button
                             onClick={() => setShowDocMobile(v => !v)}
-                            className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm active:scale-[0.99] transition-transform"
+                            aria-expanded={showDocMobile}
+                            className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-sm active:scale-[0.99] transition-transform"
                         >
-                            <span className="flex items-center gap-2 text-sm font-bold text-slate-700">
-                                <FileText size={16} className="text-amber-600" />
-                                Dokumen Berita Acara (A4)
+                            <span className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                                <FileText size={15} className="text-amber-600" />
+                                Lihat Dokumen A4
                             </span>
                             <span className="text-[11px] font-semibold text-amber-700">
-                                {showDocMobile ? 'Tutup' : 'Buka'}
+                                {showDocMobile ? 'Tutup ▴' : 'Buka ▾'}
                             </span>
                         </button>
-                        {!showDocMobile && (
-                            <p className="text-[11px] text-slate-400 mt-1.5 px-1 leading-snug">
-                                Dokumen resmi berukuran A4 — lebih nyaman dibuka di layar lebar.
-                                Ringkasan di atas sudah memuat seluruh angkanya.
-                            </p>
-                        )}
                     </div>
 
                     <div className={showDocMobile ? '' : 'max-lg:absolute max-lg:-left-[9999px] max-lg:top-0 max-lg:w-[210mm] max-lg:pointer-events-none print:static print:left-auto print:top-auto print:w-auto print:pointer-events-auto'}>
@@ -3163,9 +3089,9 @@ export default function BeritaAcaraPage() {
             {/* VIEW 2: DAFTAR ARSIP REKAPAN */}
             {/* ======================================================== */}
             {activeTab === 'archives' && !viewingArchive && (
-                <div className="bg-white p-3 md:p-6 rounded-2xl shadow-sm border border-slate-200 print:hidden">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-4 mb-4">
-                        <div>
+                <div className="bg-white p-2.5 md:p-6 rounded-2xl shadow-sm border border-slate-200 print:hidden">
+                    <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 md:gap-4 md:border-b md:border-slate-100 md:pb-4 mb-3 md:mb-4">
+                        <div className="hidden md:block">
                             <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
                                 <Archive size={20} className="text-amber-600" />
                                 Daftar Arsip Rekapan Berita Acara
@@ -3185,14 +3111,51 @@ export default function BeritaAcaraPage() {
                     </div>
 
                     {filteredArchives.length === 0 ? (
-                        <div className="text-center py-16 text-slate-400">
+                        <div className="text-center py-10 md:py-16 text-slate-400">
                             <Archive size={36} className="mx-auto mb-2 text-slate-300" />
                             <p className="text-xs italic">
                                 {archiveSearchQuery.trim() ? "Tidak ditemukan arsip yang cocok dengan pencarian." : "Belum ada arsip Berita Acara yang tersimpan."}
                             </p>
                         </div>
                     ) : (
-                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <>
+                        {/* HP: satu baris per arsip, ketuk untuk membuka.
+                            PDF, Cetak, WhatsApp dan Hapus ada di dalam
+                            penampil arsip, tidak lagi lima tombol per baris. */}
+                        <ul className="md:hidden divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                            {filteredArchives.map(arch => {
+                                const income = Number(arch.totalIncome) || 0;
+                                const expense = Number(arch.totalExpense) || 0;
+                                const cleanNetto = arch.totalClean !== undefined ? Number(arch.totalClean) : (income - expense);
+                                return (
+                                    <li key={arch.id}>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setViewingArchive(arch);
+                                                setActiveTab('view_archive');
+                                            }}
+                                            className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-slate-50 active:bg-slate-100"
+                                        >
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-baseline justify-between gap-2">
+                                                    <span className="text-xs font-bold text-slate-800 truncate">
+                                                        {parseWaktuToko(arch.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                                                    </span>
+                                                    <span className="text-xs font-black text-amber-700 tabular-nums whitespace-nowrap">{formatIDR(cleanNetto)}</span>
+                                                </div>
+                                                <div className="flex items-baseline justify-between gap-2 mt-0.5 text-[10px] text-slate-500">
+                                                    <span className="truncate">{arch.kasir || 'Kasir tidak tercatat'}</span>
+                                                    <span className="whitespace-nowrap">Pendapatan {formatIDR(income)}</span>
+                                                </div>
+                                            </div>
+                                            <ChevronRight size={16} className="text-slate-300 shrink-0" />
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                        <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
                             <table className="w-full text-left text-xs border-collapse">
                                 <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200">
                                     <tr>
@@ -3276,6 +3239,7 @@ export default function BeritaAcaraPage() {
                                 </tbody>
                             </table>
                         </div>
+                        </>
                     )}
                 </div>
             )}
@@ -3285,29 +3249,35 @@ export default function BeritaAcaraPage() {
             {/* ======================================================== */}
             {(activeTab === 'view_archive' || viewingArchive) && viewingArchive && (
                 <div className="space-y-3 md:space-y-6 animate-fadeIn">
-                    {/* Dedicated Archive Header & Action Bar */}
+                    {/* Dedicated Archive Header & Action Bar
+                        HP: kembali + judul + satu baris tanggal/kasir, lalu
+                        WhatsApp + menu "⋯" (PDF, Cetak, Sinkron, Hapus). */}
                     <div className="bg-white border border-amber-200/90 p-3 md:p-5 rounded-2xl shadow-sm print:hidden">
-                        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-                            <div>
-                                <div className="flex items-center gap-2 mb-2">
+                        <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 lg:gap-4">
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 mb-1.5 md:mb-2">
                                     <button
                                         onClick={() => {
                                             setViewingArchive(null);
                                             setActiveTab('archives');
                                         }}
-                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-amber-900 bg-slate-100 hover:bg-amber-100 px-3 py-1.5 rounded-xl transition-all border border-slate-200"
+                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-amber-900 bg-slate-100 hover:bg-amber-100 px-2.5 md:px-3 py-1.5 rounded-xl transition-all border border-slate-200"
                                     >
-                                        <ArrowLeft size={14} /> Kembali ke Daftar Arsip
+                                        <ArrowLeft size={14} /> <span className="md:hidden">Arsip</span><span className="hidden md:inline">Kembali ke Daftar Arsip</span>
                                     </button>
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100/90 border border-amber-300 px-2.5 py-1 rounded-xl">
-                                        <Lock size={12} /> Status: Arsip Tersimpan (Read-Only)
+                                    <span className="inline-flex items-center gap-1 text-[10px] md:text-[11px] font-bold text-amber-800 bg-amber-100/90 border border-amber-300 px-2 md:px-2.5 py-1 rounded-xl">
+                                        <Lock size={11} /> <span className="md:hidden">Hanya baca</span><span className="hidden md:inline">Status: Arsip Tersimpan (Read-Only)</span>
                                     </span>
                                 </div>
-                                <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-2">
-                                    <FileText className="text-amber-600 shrink-0" size={22} />
-                                    <span>{viewingArchive.title || `Berita Acara - ${viewingArchive.date}`}</span>
+                                <h2 className="text-sm md:text-xl font-extrabold text-slate-800 flex items-center gap-2">
+                                    <FileText className="text-amber-600 shrink-0 size-4 md:size-[22px]" />
+                                    <span className="truncate">{viewingArchive.title || `Berita Acara - ${viewingArchive.date}`}</span>
                                 </h2>
-                                <div className="flex flex-wrap items-center gap-2.5 mt-2 text-xs text-slate-600 font-medium">
+                                <p className="md:hidden text-[11px] text-slate-500 mt-0.5 truncate">
+                                    {parseWaktuToko(viewingArchive.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                                    {' · '}{viewingArchive.kasir || 'Kasir tidak tercatat'}
+                                </p>
+                                <div className="hidden md:flex flex-wrap items-center gap-2.5 mt-2 text-xs text-slate-600 font-medium">
                                     <span className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
                                         <Calendar size={13} className="text-amber-600" />
                                         <strong>Tanggal:</strong> {parseWaktuToko(viewingArchive.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
@@ -3324,61 +3294,34 @@ export default function BeritaAcaraPage() {
                             </div>
 
                             {/* Archive Action Buttons */}
-                            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full lg:w-auto">
-                                <button
-                                    onClick={handleSyncArchiveData}
-                                    disabled={isSyncingArchive}
-                                    className="flex-1 lg:flex-none bg-gradient-to-r from-amber-600 via-amber-700 to-amber-800 hover:from-amber-700 hover:to-amber-900 disabled:opacity-60 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 shrink-0"
-                                    title="Sinkronkan data transaksi POS / transaksi susulan untuk tanggal arsip ini"
-                                >
-                                    <RefreshCw size={14} className={isSyncingArchive ? "animate-spin" : ""} />
-                                    <span>{isSyncingArchive ? "Menyinkronkan..." : "Sinkronkan Data POS"}</span>
-                                </button>
-                                <button
-                                    onClick={handleDownloadPdf}
-                                    disabled={isGeneratingPdf}
-                                    className="flex-1 lg:flex-none bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95"
-                                >
-                                    {isGeneratingPdf ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-                                    Download PDF
-                                </button>
-                                <button
-                                    onClick={handleShareWhatsApp}
-                                    disabled={isGeneratingPdf}
-                                    className="flex-1 lg:flex-none bg-[#25D366] hover:bg-[#20ba5a] disabled:bg-green-300 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95"
-                                >
-                                    {isGeneratingPdf ? <Loader2 size={15} className="animate-spin" /> : <WhatsAppIcon size={15} />}
-                                    WhatsApp Web
-                                </button>
-                                <button
-                                    onClick={handlePrint}
-                                    className="flex-1 lg:flex-none bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95"
-                                >
-                                    <Printer size={15} /> Cetak Dokumen
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        setViewingArchive(null);
-                                        setActiveTab('archives');
-                                    }}
-                                    className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition-colors shrink-0"
-                                    title="Tutup Tampilan Arsip"
-                                >
-                                    <X size={18} />
-                                </button>
-                            </div>
+                            <BarisAksi
+                                className="shrink-0 w-full lg:w-auto"
+                                utama={{
+                                    varian: 'wa',
+                                    ikon: isGeneratingPdf ? undefined : WhatsAppIcon,
+                                    memuat: isGeneratingPdf,
+                                    onClick: handleShareWhatsApp,
+                                    children: 'Kirim WhatsApp',
+                                }}
+                                lainnya={[
+                                    { label: 'Download PDF', ikon: Download, onClick: handleDownloadPdf, disabled: isGeneratingPdf },
+                                    { label: 'Cetak', ikon: Printer, onClick: handlePrint },
+                                    { label: isSyncingArchive ? 'Menyinkronkan...' : 'Sinkron Ulang Data POS', ikon: RefreshCw, onClick: handleSyncArchiveData, disabled: isSyncingArchive },
+                                    { label: 'Hapus Arsip', ikon: Trash2, onClick: () => handleDeleteArchive(viewingArchive.id), bahaya: true, diLaptop: 'menu' },
+                                ]}
+                            />
                         </div>
                     </div>
 
                     {/* Archive Sync Feedback Notification Banner */}
                     {archiveSyncFeedback && (
-                        <div className={`p-4 rounded-2xl border print:hidden shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition-all duration-300 ${
+                        <div className={`p-3 md:p-4 rounded-2xl border print:hidden shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 md:gap-3 transition-all duration-300 ${
                             archiveSyncFeedback.type === 'success' ? 'bg-emerald-50/95 border-emerald-200 text-emerald-950' :
                             archiveSyncFeedback.type === 'error' ? 'bg-rose-50/95 border-rose-200 text-rose-950' :
                             'bg-blue-50/95 border-blue-200 text-blue-950'
                         }`}>
                             <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-xl shrink-0 mt-0.5 ${
+                                <div className={`hidden sm:block p-2 rounded-xl shrink-0 mt-0.5 ${
                                     archiveSyncFeedback.type === 'success' ? 'bg-emerald-100 text-emerald-700' :
                                     archiveSyncFeedback.type === 'error' ? 'bg-rose-100 text-rose-700' :
                                     'bg-blue-100 text-blue-700'
@@ -3411,7 +3354,8 @@ export default function BeritaAcaraPage() {
                     )}
 
                     {/* 5 Dedicated Metric Cards for this specific Archive */}
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3 lg:gap-3.5 print:hidden">
+                    {renderRingkasanHp()}
+                    <div className="hidden md:grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3 lg:gap-3.5 print:hidden">
                         <div className="bg-white p-2.5 sm:p-3.5 lg:p-4 rounded-xl sm:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2">
                             <div>
                                 <p className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold text-slate-500 uppercase tracking-wider leading-tight">Total Penjualan Tunai</p>
@@ -3469,7 +3413,7 @@ export default function BeritaAcaraPage() {
                     </div>
 
                     {/* Notice Banner */}
-                    <div className="bg-amber-50 border border-amber-200/80 p-3.5 rounded-xl text-xs text-amber-900 flex items-center gap-2.5 print:hidden shadow-2xs">
+                    <div className="hidden md:flex bg-amber-50 border border-amber-200/80 p-3.5 rounded-xl text-xs text-amber-900 items-center gap-2.5 print:hidden shadow-2xs">
                         <Info size={16} className="text-amber-700 shrink-0" />
                         <span>Dokumen ini adalah arsip rekapan resmi yang telah tersimpan. Data bersifat tetap (read-only) dan siap dicetak atau diekspor ke PDF resmi.</span>
                     </div>
@@ -3479,22 +3423,17 @@ export default function BeritaAcaraPage() {
                     <div className="print:hidden lg:hidden">
                         <button
                             onClick={() => setShowDocMobile(v => !v)}
-                            className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm active:scale-[0.99] transition-transform"
+                            aria-expanded={showDocMobile}
+                            className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-sm active:scale-[0.99] transition-transform"
                         >
-                            <span className="flex items-center gap-2 text-sm font-bold text-slate-700">
-                                <FileText size={16} className="text-amber-600" />
-                                Dokumen Berita Acara (A4)
+                            <span className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                                <FileText size={15} className="text-amber-600" />
+                                Lihat Dokumen A4
                             </span>
                             <span className="text-[11px] font-semibold text-amber-700">
-                                {showDocMobile ? 'Tutup' : 'Buka'}
+                                {showDocMobile ? 'Tutup ▴' : 'Buka ▾'}
                             </span>
                         </button>
-                        {!showDocMobile && (
-                            <p className="text-[11px] text-slate-400 mt-1.5 px-1 leading-snug">
-                                Dokumen resmi berukuran A4 — lebih nyaman dibuka di layar lebar.
-                                Ringkasan di atas sudah memuat seluruh angkanya.
-                            </p>
-                        )}
                     </div>
 
                     <div className={showDocMobile ? '' : 'max-lg:absolute max-lg:-left-[9999px] max-lg:top-0 max-lg:w-[210mm] max-lg:pointer-events-none print:static print:left-auto print:top-auto print:w-auto print:pointer-events-auto'}>

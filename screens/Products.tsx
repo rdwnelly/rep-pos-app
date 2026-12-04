@@ -13,6 +13,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { SortIcon } from '../components/SortIcon';
 
+import { InputNominal } from '../components/InputNominal';
 export const Products: React.FC = () => {
   // Peran dibaca dari AuthContext (custom claim), bukan dari salinan di
   // localStorage yang bisa diubah lewat DevTools dan belum tentu sudah
@@ -980,7 +981,7 @@ export const Products: React.FC = () => {
                       </div>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">Rp</span>
-                        <input id="hpp" name="hpp" type="text" className="w-full border border-red-200 bg-red-50/50 p-2 pl-8 rounded-lg focus:ring-2 focus:ring-red-500 outline-none" value={formData.hpp ?? ''} onChange={e => handleNumericInput('hpp', e.target.value)} />
+                        <InputNominal id="hpp" name="hpp" className="w-full border border-red-200 bg-red-50/50 p-2 pl-8 rounded-lg focus:ring-2 focus:ring-red-500 outline-none" value={formData.hpp ?? ''} onChange={d => handleNumericInput('hpp', d)} />
                       </div>
                     </div>
                   )}
@@ -988,7 +989,7 @@ export const Products: React.FC = () => {
                     <label htmlFor="price" className="block text-xs font-bold text-slate-700 mb-1">
                       Harga Jual (Eceran) <span className="text-rose-500 font-bold">*</span>
                     </label>
-                    <input id="price" name="price" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none font-semibold text-slate-900" value={formData.price ?? ''} onChange={e => handleNumericInput('price', e.target.value)} />
+                    <InputNominal id="price" name="price" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none font-semibold text-slate-900" value={formData.price ?? ''} onChange={d => handleNumericInput('price', d)} />
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 {
   "name": "kasir-rely",
   "private": true,
+  "license": "UNLICENSED",
   "version": "0.2.2",
   "type": "module",
   "scripts": {
@@ -8,9 +9,9 @@
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "eslint .",
-    "test:rules": "firebase emulators:exec --only firestore \"node tests/rules-stok.mjs && node tests/rules-bersama.mjs && node tests/rules-hapus-transaksi.mjs && node tests/rules-bon.mjs && node tests/rules-pengunjung.mjs && npx tsx tests/emulator-rentang.ts && npx tsx tests/emulator-tanpa-gambar.ts && node tests/emulator-audit.mjs && node tests/emulator-bersihkan-gambar.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore \"node tests/rules-akun-asing.mjs && node tests/rules-stok.mjs && node tests/rules-bersama.mjs && node tests/rules-hapus-transaksi.mjs && node tests/rules-bon.mjs && node tests/rules-pengunjung.mjs && npx tsx tests/emulator-rentang.ts && npx tsx tests/emulator-tanpa-gambar.ts && node tests/emulator-audit.mjs && node tests/emulator-bersihkan-gambar.mjs && node tests/emulator-kroscek.mjs && npx tsx tests/emulator-printer.ts\"",
     "test:load": "tsx tests/load-status.ts",
-    "test": "npm run test:load && npm run test:tanggal && npm run test:komisi && npm run test:bon && npm run test:tambahan && npm run test:rentang && npm run test:waktu && npm run test:pengunjung && npm run test:layanan && npm run test:ukuran && npm run test:bersih && npm run test:guard && npm run test:zona && npm run test:modal && npm run test:baca && npm run test:rules",
+    "test": "npm run test:load && npm run test:tanggal && npm run test:komisi && npm run test:bon && npm run test:tambahan && npm run test:rentang && npm run test:waktu && npm run test:pengunjung && npm run test:layanan && npm run test:ukuran && npm run test:bersih && npm run test:laba && npm run test:guard && npm run test:zona && npm run test:modal && npm run test:menu && npm run test:label && npm run test:profil && npm run test:printer && npm run test:struk && npm run test:baca && npm run test:rules && npm run test:nominal && npm run test:responsif && npm run test:rahasia",
     "test:guard": "tsx tests/no-localstorage-role.ts",
     "test:modal": "tsx tests/guard-modal-portal.ts",
     "test:baca": "tsx tests/guard-baca-penuh.ts",
@@ -21,24 +22,33 @@
     "test:layanan": "tsx tests/layanan-kunjungan.ts",
     "test:ukuran": "node tests/ukuran-dokumen.mjs",
     "test:bersih": "node tests/bersihkan-gambar.mjs",
+    "test:laba": "tsx tests/laba-rugi.ts",
     "test:tanggal": "tsx tests/date-window.ts",
     "test:komisi": "node tests/klasifikasi-komisi.mjs",
     "test:bon": "tsx tests/batas-bon.ts",
-    "test:tambahan": "tsx tests/tambahan-pesanan.ts"
+    "test:tambahan": "tsx tests/tambahan-pesanan.ts",
+    "test:menu": "tsx tests/menu-halaman.ts",
+    "test:label": "tsx tests/label-barcode.ts",
+    "test:profil": "tsx tests/profil-toko.ts",
+    "test:printer": "tsx tests/printer-perangkat.ts",
+    "test:struk": "TZ=America/Los_Angeles tsx tests/struk-ringkas.ts",
+    "test:nominal": "tsx tests/standar-nominal.ts",
+    "test:responsif": "tsx tests/responsif.ts",
+    "test:rahasia": "tsx tests/guard-rahasia.ts"
   },
   "dependencies": {
     "@icons-pack/react-simple-icons": "^13.13.0",
-    "firebase": "^12.14.0",
+    "firebase": "^12.19.0",
     "firebase-admin": "^13.7.0",
     "html2canvas": "^1.4.1",
     "jose": "^6.2.3",
     "jsbarcode": "^3.12.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.7.0",
-    "next": "^16.2.9",
+    "next": "^16.5.0",
     "qrcode": "^1.5.4",
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "recharts": "^3.5.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
@@ -51,10 +61,14 @@
     "@types/react-dom": "19.2.7",
     "autoprefixer": "^10.4.22",
     "eslint": "^9.39.4",
-    "eslint-config-next": "^16.2.9",
+    "eslint-config-next": "^16.5.0",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.18",
     "tsx": "^4.23.15",
     "typescript": "~5.8.2"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7",
+    "uuid": "^11.1.1"
   }
 }

@@ -9,7 +9,7 @@
  * Kontrak lengkap: lihat docs/KONTRAK_INTEGRASI.md di repo portal-rep.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { dayRangeBounds, toCanonicalDay } from '../../utils';
+import { dayRangeBounds, formatNumber, toCanonicalDay } from '../../utils';
 
 export const PORTAL_CONTRACT_VERSION = 1;
 
@@ -81,8 +81,10 @@ export const periodRange = (period: PortalPeriod, now: Date = new Date()): Perio
 
 /** "+12,5% vs kemarin" — atau keterangan yang jujur bila pembandingnya nol. */
 export const formatTrend = (current: number, previous: number, label: string): string => {
-  if (previous <= 0) return current > 0 ? `Baru (${label}: Rp0)` : `Tidak ada penjualan`;
+  if (previous <= 0) return current > 0 ? `Baru (${label}: Rp 0)` : `Tidak ada penjualan`;
   const pct = ((current - previous) / previous) * 100;
   const sign = pct >= 0 ? '+' : '';
-  return `${sign}${pct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}% vs ${label}`;
+  // Satu angka di belakang koma, tanpa ",0" bila bulat: "+12,5%", "+40%".
+  const satuDesimal = Math.round(pct * 10) / 10;
+  return `${sign}${formatNumber(satuDesimal, Number.isInteger(satuDesimal) ? 0 : 1)}% vs ${label}`;
 };

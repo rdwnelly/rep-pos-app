@@ -4,7 +4,7 @@ import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, R
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { TravelAgent, TravelBookingCommission, CommissionMethod, CommissionStatus, PaymentMethod, User, StoreSettings, BankAccount } from '../types';
-import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel, generateId, hariToko, toCanonicalDay, parseWaktuToko, bagianWaktuToko } from '../utils';
+import { formatIDR, formatNumber, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, exportToExcel, generateId, hariToko, toCanonicalDay, parseWaktuToko, bagianWaktuToko } from '../utils';
 import { ConfirmationModal } from '../components/ui/ConfirmationModal';
 import {
   BadgePercent, Users, Plus, Search, Filter, RotateCcw, X, Eye, Printer,
@@ -15,6 +15,7 @@ import {
   Percent
 } from 'lucide-react';
 
+import { InputNominal } from '../components/InputNominal';
 interface TravelAgentCommissionProps {
   currentUser: User | null;
 }
@@ -901,10 +902,9 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-[10px] font-bold text-slate-400 uppercase">Belanja Toko (Rp):</label>
-                      <input
-                        type="number"
+                      <InputNominal
                         value={calcSalesAmount}
-                        onChange={e => setCalcSalesAmount(e.target.value)}
+                        onChange={d => setCalcSalesAmount(d)}
                         className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-slate-700/80 border border-slate-600 text-white outline-none font-mono font-bold"
                         placeholder="1500000"
                       />
@@ -1037,11 +1037,11 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
                       <td className="p-3 text-center font-mono">
                         {item.revenueProgress >= 100 ? (
                           <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                            <CheckCircle2 size={11} /> {item.revenueProgress.toFixed(0)}% (Capai)
+                            <CheckCircle2 size={11} /> {formatNumber(item.revenueProgress, 0)}% (Capai)
                           </span>
                         ) : item.revenueProgress > 0 ? (
                           <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                            {item.revenueProgress.toFixed(0)}%
+                            {formatNumber(item.revenueProgress, 0)}%
                           </span>
                         ) : (
                           <span className="bg-slate-100 text-slate-500 text-[10px] px-2 py-0.5 rounded-full">
@@ -1525,10 +1525,9 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
                 <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="text-[10px] text-slate-600 font-bold block mb-1">Target Omzet (Rp)</label>
-                    <input
-                      type="number"
+                    <InputNominal
                       value={agentForm.monthlyTargetRevenue || 5000000}
-                      onChange={e => setAgentForm({ ...agentForm, monthlyTargetRevenue: Number(e.target.value) })}
+                      onChange={d => setAgentForm({ ...agentForm, monthlyTargetRevenue: Number(d) })}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 outline-none text-xs font-mono bg-white"
                     />
                   </div>
@@ -1543,10 +1542,9 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
                   </div>
                   <div>
                     <label className="text-[10px] text-slate-600 font-bold block mb-1">Bonus Tembus Target (Rp)</label>
-                    <input
-                      type="number"
+                    <InputNominal
                       value={agentForm.targetBonusRate || 0}
-                      onChange={e => setAgentForm({ ...agentForm, targetBonusRate: Number(e.target.value) })}
+                      onChange={d => setAgentForm({ ...agentForm, targetBonusRate: Number(d) })}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 outline-none text-xs font-mono bg-white text-emerald-700 font-bold"
                     />
                   </div>
@@ -1729,11 +1727,10 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
               <div className="p-3 bg-emerald-50/80 rounded-2xl border border-emerald-200 space-y-3">
                 <div>
                   <label className="block font-bold text-slate-800 mb-1">Total Nilai Belanja Toko (Rp) *</label>
-                  <input
-                    type="number"
+                  <InputNominal
                     required
                     value={commissionForm.totalSales || ''}
-                    onChange={e => setCommissionForm({ ...commissionForm, totalSales: Number(e.target.value) })}
+                    onChange={d => setCommissionForm({ ...commissionForm, totalSales: Number(d) })}
                     className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white outline-none text-sm font-mono font-black text-slate-900"
                     placeholder="0"
                   />

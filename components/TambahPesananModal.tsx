@@ -12,6 +12,7 @@ import { periksaBon } from '../utils/batasBon';
 import { fakturRevisi, gabungItem, hitungTambahan, selisihStok } from '../utils/tambahanPesanan';
 import { useCetakStruk } from '../hooks/useCetakStruk';
 
+import { InputNominal } from './InputNominal';
 /**
  * Tambah Pesanan (Add-on Order / Reopen) — pop-up.
  *
@@ -479,12 +480,11 @@ export const TambahPesananModal: React.FC<Props> = ({
                 </label>
                 <label className="block">
                   <span className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Bayar</span>
-                  <input
+                  <InputNominal
                     id="bayarTambahan"
                     name="bayarTambahan"
-                    inputMode="numeric"
                     value={otomatisPenuh ? String(kekurangan) : nominalTampil}
-                    onChange={(e) => { setNominalManual(e.target.value); setPesan(null); }}
+                    onChange={(d) => { setNominalManual(d); setPesan(null); }}
                     disabled={otomatisPenuh}
                     className="w-full border border-slate-300 rounded-xl px-3 py-2.5 outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
                   />

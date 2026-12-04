@@ -130,7 +130,7 @@ const urut = (xs: { id: string }[]) => xs.map((x) => x.id).sort();
     new Set(penuh.transactions.map((t) => t.id)).size, penuh.transactions.length);
   cek('rujukan ke dokumen yang sudah dihapus tidak membuat galat', true, true);
 
-  console.log('\nRiwayat Retur / Transfer: tanpa piutang\n');
+  console.log('\nRiwayat Transfer: tanpa piutang\n');
   const tanpaUtang = await FirestoreService.getDataRentang(R.dari, R.sampai, { pembelian: true, kas: true });
   cek('piutang lama TIDAK ikut bila utang:false',
     tanpaUtang.transactions.some((t) => t.id === 't-lama-piutang'), false);

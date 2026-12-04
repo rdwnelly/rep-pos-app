@@ -9,7 +9,8 @@ import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { playBeep } from '../utils/soundEffect';
-import { PaymentQRCode } from '../components/ui/PaymentQRCode';
+import { QrisPaymentModal } from '../components/QrisPaymentModal';
+import { BankSelectorGrid } from '../components/BankSelectorGrid';
 import { VisitorLogModal, VisitorPrefill } from '../components/VisitorLogModal';
 import { analyzeVisitorServices } from '../utils/visitorEstimate';
 import { useCurrentUser } from '../hooks/useCurrentUser';
@@ -17,6 +18,7 @@ import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { periksaBon, sisaBonPelanggan, bisaDibebaniBon, metodeBon } from '../utils/batasBon';
 import { BATAS_PERINGATAN_BON, BATAS_TOLAK_BON } from '../types';
 
+import { InputNominal } from '../components/InputNominal';
 const FlyingItem = ({ item, cartRect }: { item: any, cartRect?: DOMRect }) => {
   const [animate, setAnimate] = useState(false);
   useEffect(() => {
@@ -83,6 +85,9 @@ export const POS: React.FC = () => {
   const [amountPaid, setAmountPaid] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.CASH);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  // Di HP rincian item pada pop-up pembayaran dilipat (hanya total yang
+  // tampil), supaya form pembayaran dan tombol Bayar muat satu layar.
+  const [rincianStrukTerbuka, setRincianStrukTerbuka] = useState(false);
   const [selectedBankId, setSelectedBankId] = useState<string>('');
   const [paymentNote, setPaymentNote] = useState('');
   const [discount, setDiscount] = useState<number>(0);
@@ -846,13 +851,13 @@ export const POS: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col lg:flex-row flex-1 h-full w-full gap-0 animate-fade-in relative bg-slate-50">
+    <div className="flex flex-col lg:flex-row flex-1 h-full w-full gap-0 relative bg-slate-50 overflow-x-hidden">
       {flyingItems.map(item => (
         <FlyingItem key={item.id} item={item} cartRect={cartIconRef.current?.getBoundingClientRect()} />
       ))}
 
       {/* Product Catalog Grid Container */}
-      <div className="flex-1 flex flex-col bg-slate-50 border-r border-slate-200 overflow-hidden">
+      <div className="flex-1 flex flex-col bg-slate-50 lg:border-r border-slate-200 overflow-hidden min-w-0">
         {/* Search Bar Header */}
         <div className="p-2 sm:p-4 border-b border-slate-200 flex gap-1.5 sm:gap-3 bg-white shadow-sm z-10">
           <div className="relative flex-1">
@@ -987,16 +992,16 @@ export const POS: React.FC = () => {
       </div>
 
       {/* Mobile Bottom Bar */}
-      <div className="lg:hidden fixed left-0 right-0 bilah-aksi-bawah bg-white border-t border-slate-200 p-2.5 sm:p-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] z-[34] flex items-center justify-between gap-3 sm:gap-4">
-        <div className="flex flex-col">
+      <div className="lg:hidden fixed left-0 right-0 bilah-aksi-bawah bg-white border-t border-slate-200 px-3 py-2 sm:p-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] z-[34] flex items-center justify-between gap-2 sm:gap-4">
+        <div className="flex flex-col min-w-0">
           <span className="text-[10px] sm:text-xs text-slate-500">{cart.reduce((acc, item) => acc + item.qty, 0)} Item di Keranjang</span>
-          <span className="text-base sm:text-lg font-bold text-primary">{formatIDR(totalAmount)}</span>
+          <span className="text-sm sm:text-lg font-bold text-primary truncate">{formatIDR(totalAmount)}</span>
         </div>
         <button
           onClick={() => setShowMobileCart(true)}
-          className="bg-primary text-white px-4 sm:px-6 py-2 sm:py-3 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm hover:bg-primary-hover transition-colors shadow-lg shadow-primary/30 flex items-center gap-1.5 sm:gap-2"
+          className="bg-primary text-white px-3.5 sm:px-6 py-2 sm:py-3 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm hover:bg-primary-hover transition-colors shadow-lg shadow-primary/30 flex items-center gap-1.5 sm:gap-2 shrink-0"
         >
-          <ShoppingBag size={18} />
+          <ShoppingBag size={16} className="sm:size-[18px]" />
           Lihat Keranjang
         </button>
       </div>
@@ -1005,20 +1010,26 @@ export const POS: React.FC = () => {
       <div ref={cartIconRef} className={`
         flex flex-col bg-white
         lg:w-96 lg:static lg:h-full lg:overflow-hidden
-        fixed inset-0 z-[60] transition-transform duration-300 ease-in-out w-full max-w-full overflow-x-hidden
-        ${showMobileCart ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}
+        fixed inset-0 h-[100dvh] z-[60] transition-transform duration-300 ease-in-out w-full max-w-full overflow-hidden
+        ${showMobileCart ? 'translate-x-0 pointer-events-auto visible' : 'translate-x-full pointer-events-none invisible lg:pointer-events-auto lg:visible lg:translate-x-0'}
       `}>
-        <div className="p-2.5 sm:p-4 border-b border-slate-100 bg-slate-50 flex flex-col flex-1 overflow-hidden w-full max-w-full">
+        <div className="p-2.5 sm:p-4 pb-[calc(0.625rem+env(safe-area-inset-bottom))] lg:pb-4 border-b border-slate-100 bg-slate-50 flex flex-col flex-1 min-h-0 overflow-hidden w-full max-w-full">
 
           {/* Mobile Header for Cart */}
-          <div className="lg:hidden flex items-center gap-2 mb-2 pb-2 border-b border-slate-200 shrink-0">
-            <button
-              onClick={() => setShowMobileCart(false)}
-              className="p-1.5 hover:bg-slate-200 rounded-lg text-slate-600"
-            >
-              <ChevronLeft size={20} />
-            </button>
-            <h3 className="font-bold text-base text-slate-800">Keranjang Belanja</h3>
+          <div className="lg:hidden flex items-center justify-between gap-2 mb-1.5 pb-1.5 border-b border-slate-200 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                onClick={() => setShowMobileCart(false)}
+                aria-label="Kembali ke katalog"
+                className="p-1.5 -ml-1 hover:bg-slate-200 rounded-lg text-slate-600 shrink-0"
+              >
+                <ChevronLeft size={20} />
+              </button>
+              <h3 className="font-bold text-sm sm:text-base text-slate-800 truncate">Keranjang Belanja</h3>
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary shrink-0">
+              {cart.reduce((acc, item) => acc + item.qty, 0)} item
+            </span>
           </div>
 
           {/* Active Open Bill Banner */}
@@ -1040,7 +1051,7 @@ export const POS: React.FC = () => {
 
 
           {/* Customer & Agent Selector Card */}
-          <div className="mb-2 p-2 bg-white rounded-xl border border-slate-200 shadow-2xs shrink-0 space-y-1.5">
+          <div className="mb-1.5 sm:mb-2 p-2 bg-white rounded-xl border border-slate-200 shadow-2xs shrink-0 space-y-1.5 min-w-0">
             <div className="relative">
               <label htmlFor="customerSearch" className="sr-only">Cari Pelanggan</label>
               <input
@@ -1062,13 +1073,13 @@ export const POS: React.FC = () => {
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <User size={15} className="text-slate-400 shrink-0" />
               <label htmlFor="customerSelect" className="sr-only">Pilih Pelanggan</label>
               <select
                 id="customerSelect"
                 name="customerSelect"
-                className="bg-transparent font-semibold text-xs text-slate-700 focus:outline-none border-b border-dashed border-slate-300 w-full focus:border-primary transition-colors py-0.5"
+                className="bg-transparent font-semibold text-xs text-slate-700 focus:outline-none border-b border-dashed border-slate-300 w-full min-w-0 focus:border-primary transition-colors py-0.5"
                 value={selectedCustomerId}
                 onChange={(e) => setSelectedCustomerId(e.target.value)}
               >
@@ -1084,10 +1095,10 @@ export const POS: React.FC = () => {
 
             {/* Travel Agent Selector for POS Commission */}
             {travelAgents.length > 0 && (
-              <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+              <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100 min-w-0">
                 <BadgePercent size={14} className="text-amber-600 flex-shrink-0" />
                 <select
-                  className="bg-amber-50/90 text-amber-900 font-semibold text-[11px] rounded-lg px-2 py-1 border border-amber-200 w-full outline-none"
+                  className="bg-amber-50/90 text-amber-900 font-semibold text-[11px] rounded-lg px-2 py-1 border border-amber-200 w-full min-w-0 outline-none"
                   value={selectedTravelAgentId}
                   onChange={(e) => setSelectedTravelAgentId(e.target.value)}
                 >
@@ -1103,7 +1114,7 @@ export const POS: React.FC = () => {
           </div>
 
           {/* Sticky/Fixed TOP Total & Checkout Summary Block */}
-          <div className="mb-2 p-2.5 bg-white rounded-xl border border-slate-200 shadow-sm shrink-0 space-y-1.5 z-10">
+          <div className="mb-1.5 sm:mb-2 p-2 sm:p-2.5 bg-white rounded-xl border border-slate-200 shadow-sm shrink-0 space-y-1.5 z-10">
             <div className="flex justify-between items-center text-xs text-slate-500">
               <span>Subtotal</span>
               <span className="font-semibold text-slate-700">{formatIDR(subtotal)}</span>
@@ -1128,20 +1139,16 @@ export const POS: React.FC = () => {
               </div>
               <div className="flex items-center gap-1 w-20">
                 <label htmlFor="discountInput" className="sr-only">Diskon</label>
-                <input
+                <InputNominal
                   id="discountInput"
                   name="discountInput"
-                  type="text"
                   className={`w-full text-right bg-transparent border-b border-dashed outline-none font-bold text-xs pb-0.5 ${(discountType === 'PERCENTAGE' && discount > 100) || (discountType === 'FIXED' && discount > subtotal)
                     ? 'border-red-500 text-red-600'
                     : 'border-slate-300 focus:border-primary text-slate-900'
                     }`}
                   value={discount === 0 ? '' : discount}
                   placeholder="0"
-                  onChange={e => {
-                    const val = e.target.value.replace(/[^0-9]/g, '');
-                    setDiscount(val ? parseFloat(val) : 0);
-                  }}
+                  onChange={d => setDiscount(d ? parseFloat(d) : 0)}
                 />
               </div>
             </div>
@@ -1170,14 +1177,14 @@ export const POS: React.FC = () => {
             </div>
 
             {/* Dual Action Buttons: Open Bill & Close Bill */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2 pt-1">
               <button
                 onClick={handleOpenSaveOpenBillModal}
                 disabled={cart.length === 0}
-                className="py-2 px-2 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white rounded-xl font-bold shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-1 text-xs disabled:opacity-50 cursor-pointer"
+                className="py-2 px-1.5 sm:px-2 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white rounded-xl font-bold shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-1 text-[11px] sm:text-xs whitespace-nowrap disabled:opacity-50 cursor-pointer"
                 title="Simpan pesanan ke Open Bill (Tagihan Terbuka)"
               >
-                <Receipt size={15} />
+                <Receipt size={14} className="shrink-0 sm:size-[15px]" />
                 <span>{activeOpenBillId ? 'Perbarui Bill' : 'Simpan Open Bill'}</span>
               </button>
 
@@ -1192,13 +1199,14 @@ export const POS: React.FC = () => {
                     return;
                   }
                   setAmountPaid('');
+                  setRincianStrukTerbuka(false);
                   setShowPaymentModal(true);
                 }}
                 disabled={cart.length === 0}
-                className="py-2 px-2 bg-primary hover:bg-primary-hover active:bg-primary text-white rounded-xl font-extrabold shadow-md shadow-primary/30 transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1 text-xs"
+                className="py-2 px-1.5 sm:px-2 bg-primary hover:bg-primary-hover active:bg-primary text-white rounded-xl font-extrabold shadow-md shadow-primary/30 transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1 text-[11px] sm:text-xs whitespace-nowrap"
                 title="Bayar dan selesaikan transaksi"
               >
-                <Printer size={15} />
+                <Printer size={14} className="shrink-0 sm:size-[15px]" />
                 <span>Bayar</span>
               </button>
             </div>
@@ -1219,7 +1227,7 @@ export const POS: React.FC = () => {
           </div>
 
           {/* Cart Items List - Bottom Scrollable Area */}
-          <div className="flex-1 overflow-y-auto space-y-2 py-1 pr-1 touch-scroll min-h-0">
+          <div className="flex-1 overflow-y-auto space-y-1.5 sm:space-y-2 py-1 pr-0.5 touch-scroll min-h-0">
             {cart.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full text-slate-400 py-8">
                 <ShoppingBag size={36} className="mb-1.5 opacity-20" />
@@ -1227,62 +1235,68 @@ export const POS: React.FC = () => {
               </div>
             )}
             {cart.map((item, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2 p-2 bg-white rounded-xl border border-slate-200 text-xs">
-                <div className="flex-1 min-w-0 pr-1">
-                  <h5 className="font-bold text-slate-800 text-[11px] truncate">{item.name}</h5>
-                  <div className="text-[10px] text-slate-500 font-medium">@{formatIDR(item.finalPrice)} / {item.unit || 'Pcs'}</div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex items-center bg-slate-100 rounded-lg border border-slate-200">
-                    <button onClick={() => item.qty > 1 ? updateCartItem(idx, { qty: item.qty - 1 }) : removeFromCart(idx)} className="p-1 hover:bg-slate-200 rounded text-slate-600"><Minus size={12} /></button>
-                    <label htmlFor={`qty-${idx}`} className="sr-only">Quantity</label>
-                    <input
-                      id={`qty-${idx}`}
-                      name={`qty-${idx}`}
-                      type="text"
-                      className="text-xs font-extrabold w-8 text-center bg-transparent outline-none p-0"
-                      value={item.qty === 0 ? '' : item.qty}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/[^0-9]/g, '');
-                        if (val === '') {
-                          updateCartItem(idx, { qty: 0 });
-                          return;
-                        }
-                        let newQty = parseInt(val);
-                        const otherEntriesQty = cart.reduce((sum, cItem, cIdx) => (cItem.id === item.id && cIdx !== idx) ? sum + cItem.qty : sum, 0);
-                        if (newQty + otherEntriesQty > item.stock) {
-                          alert(`Jumlah melebihi stok! Stok tersedia: ${item.stock}.`);
-                          newQty = Math.max(0, item.stock - otherEntriesQty);
-                        }
-                        updateCartItem(idx, { qty: newQty });
-                      }}
-                      onBlur={() => {
-                        if (item.qty === 0) updateCartItem(idx, { qty: 1 });
-                      }}
-                    />
-                    <button
-                      onClick={() => {
-                        const totalQty = cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0);
-                        if (totalQty < item.stock) {
-                          updateCartItem(idx, { qty: item.qty + 1 });
-                        } else {
-                          alert(`Stok habis! Maksimal ${item.stock}`);
-                        }
-                      }}
-                      className={`p-1 rounded ${cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0) >= item.stock ? 'text-slate-300 cursor-not-allowed' : 'hover:bg-slate-200 text-slate-600'}`}
-                      disabled={cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0) >= item.stock}
-                    >
-                      <Plus size={12} />
-                    </button>
-                  </div>
-                  <span className="text-xs font-extrabold text-slate-800 min-w-[60px] text-right">{formatIDR(item.finalPrice * item.qty)}</span>
+              <div key={idx} className="flex flex-col gap-1.5 p-2 bg-white rounded-xl border border-slate-200 text-xs">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <h5 className="font-bold text-slate-800 text-[11px] sm:text-xs leading-snug line-clamp-2 flex-1 min-w-0">{item.name}</h5>
                   <button
                     onClick={() => removeFromCart(idx)}
-                    className="p-1 hover:bg-red-50 rounded text-red-500 hover:text-red-600 transition-colors"
+                    className="p-1 -mr-0.5 -mt-0.5 hover:bg-red-50 rounded text-red-500 hover:text-red-600 transition-colors shrink-0"
                     title="Hapus item"
+                    aria-label={`Hapus ${item.name}`}
                   >
                     <Trash2 size={14} />
                   </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="text-[10px] text-slate-500 font-medium truncate min-w-0">
+                    @{formatIDR(item.finalPrice)} / {item.unit || 'Pcs'}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center bg-slate-100 rounded-lg border border-slate-200">
+                      <button onClick={() => item.qty > 1 ? updateCartItem(idx, { qty: item.qty - 1 }) : removeFromCart(idx)} className="p-1 hover:bg-slate-200 rounded text-slate-600"><Minus size={12} /></button>
+                      <label htmlFor={`qty-${idx}`} className="sr-only">Quantity</label>
+                      <input
+                        id={`qty-${idx}`}
+                        name={`qty-${idx}`}
+                        type="text"
+                        inputMode="numeric"
+                        className="text-xs font-extrabold w-8 text-center bg-transparent outline-none p-0"
+                        value={item.qty === 0 ? '' : item.qty}
+                        onChange={(e) => {
+                          const val = e.target.value.replace(/[^0-9]/g, '');
+                          if (val === '') {
+                            updateCartItem(idx, { qty: 0 });
+                            return;
+                          }
+                          let newQty = parseInt(val);
+                          const otherEntriesQty = cart.reduce((sum, cItem, cIdx) => (cItem.id === item.id && cIdx !== idx) ? sum + cItem.qty : sum, 0);
+                          if (newQty + otherEntriesQty > item.stock) {
+                            alert(`Jumlah melebihi stok! Stok tersedia: ${item.stock}.`);
+                            newQty = Math.max(0, item.stock - otherEntriesQty);
+                          }
+                          updateCartItem(idx, { qty: newQty });
+                        }}
+                        onBlur={() => {
+                          if (item.qty === 0) updateCartItem(idx, { qty: 1 });
+                        }}
+                      />
+                      <button
+                        onClick={() => {
+                          const totalQty = cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0);
+                          if (totalQty < item.stock) {
+                            updateCartItem(idx, { qty: item.qty + 1 });
+                          } else {
+                            alert(`Stok habis! Maksimal ${item.stock}`);
+                          }
+                        }}
+                        className={`p-1 rounded ${cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0) >= item.stock ? 'text-slate-300 cursor-not-allowed' : 'hover:bg-slate-200 text-slate-600'}`}
+                        disabled={cart.filter(cItem => cItem.id === item.id).reduce((sum, cItem) => sum + cItem.qty, 0) >= item.stock}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
+                    <span className="text-[11px] sm:text-xs font-extrabold text-slate-800 whitespace-nowrap text-right">{formatIDR(item.finalPrice * item.qty)}</span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -1294,93 +1308,110 @@ export const POS: React.FC = () => {
       {/* Payment Modal */}
       {
         showPaymentModal && createPortal(
-          <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-            <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh]">
+          <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-0 md:p-4 overflow-hidden animate-fade-in">
+            {/* Di HP pop-up ini memenuhi layar (h-full mengikuti fixed inset-0,
+                sehingga selalu pas dengan viewport meski keyboard muncul atau
+                bilah alamat peramban berubah). */}
+            <div className="bg-white rounded-none md:rounded-2xl w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col md:flex-row h-full md:h-auto md:max-h-[90vh]">
 
               {/* Sisi Kiri: Receipt Preview */}
-              <div className="w-full md:w-5/12 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 p-3 md:p-6 flex flex-col relative overflow-hidden max-h-[40vh] md:max-h-none shrink-0 md:shrink">
-                {/* Di HP panel ini dibatasi 40vh dan daftar itemnya bergulir di
-                    dalam, supaya form pembayaran di bawahnya selalu terlihat.
-                    Sebelumnya panel ini tumbuh mengikuti jumlah item, jadi pada
-                    keranjang yang panjang kolom "Uang Dibayar" dan tombol
-                    simpan terdorong keluar layar. */}
-                <div className="text-center mb-2 md:mb-4 pb-2 md:pb-4 border-b border-dashed border-slate-300 shrink-0">
-                  <h4 className="font-bold text-sm md:text-lg text-slate-800">{storeSettings?.name || 'Toko'}</h4>
-                  <p className="text-[10px] md:text-xs text-slate-500">Preview Struk Pembayaran</p>
+              <div className="w-full md:w-5/12 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 px-3 py-2 md:p-6 flex flex-col relative overflow-hidden max-h-[38dvh] md:max-h-none shrink-0 md:shrink">
+                {/* Di HP rincian item dilipat: yang tampil hanya total dan
+                    tombol "Rincian". Bila dibuka, daftar item bergulir di
+                    dalam panel ini sehingga form pembayaran tetap terlihat. */}
+                <div className="md:hidden flex justify-between items-center pb-1 mb-1 border-b border-slate-200 shrink-0">
+                  <h3 className="text-sm font-bold text-slate-800">Detail Pembayaran</h3>
+                  <button onClick={() => setShowPaymentModal(false)} aria-label="Tutup" className="p-1 -mr-1 hover:bg-slate-100 rounded-full text-slate-500 transition-colors cursor-pointer">
+                    <X size={18} />
+                  </button>
                 </div>
-                <div className="flex-1 overflow-y-auto pr-2 space-y-3 font-mono text-sm text-slate-700">
+                <div className="hidden md:block text-center mb-4 pb-4 border-b border-dashed border-slate-300 shrink-0">
+                  <h4 className="font-bold text-lg text-slate-800">{storeSettings?.name || 'Toko'}</h4>
+                  <p className="text-xs text-slate-500">Preview Struk Pembayaran</p>
+                </div>
+                <div className={`${rincianStrukTerbuka ? 'block' : 'hidden'} md:block flex-1 min-h-0 overflow-y-auto pr-1 md:pr-2 pb-1.5 md:pb-0 space-y-1.5 md:space-y-3 font-mono text-[11px] md:text-sm text-slate-700`}>
                   {cart.map((item, idx) => (
                     <div key={idx}>
-                      <div className="font-semibold">{item.name}</div>
-                      <div className="flex justify-between text-xs text-slate-500 mt-0.5">
+                      <div className="font-semibold break-words">{item.name}</div>
+                      <div className="flex justify-between gap-2 text-[10px] md:text-xs text-slate-500 mt-0.5">
                         <span>{item.qty} x {formatIDR(item.finalPrice)}</span>
-                        <span className="font-medium text-slate-700">{formatIDR(item.finalPrice * item.qty)}</span>
+                        <span className="font-medium text-slate-700 whitespace-nowrap">{formatIDR(item.finalPrice * item.qty)}</span>
                       </div>
                     </div>
                   ))}
                 </div>
-                <div className="pt-4 mt-4 border-t border-dashed border-slate-300 font-mono text-sm shrink-0">
-                  <div className="flex justify-between mb-1 text-slate-600">
+                <div className={`${rincianStrukTerbuka ? 'pt-1.5 border-t border-dashed' : ''} md:pt-4 md:mt-4 md:border-t md:border-dashed border-slate-300 font-mono text-[11px] md:text-sm shrink-0`}>
+                  <div className={`${rincianStrukTerbuka ? 'flex' : 'hidden'} md:flex justify-between mb-0.5 md:mb-1 text-slate-600`}>
                     <span>Subtotal</span>
                     <span>{formatIDR(subtotal)}</span>
                   </div>
                   {discountAmountValue > 0 && (
-                    <div className="flex justify-between mb-1 text-red-500">
+                    <div className={`${rincianStrukTerbuka ? 'flex' : 'hidden'} md:flex justify-between mb-0.5 md:mb-1 text-red-500`}>
                       <span>Diskon</span>
                       <span>-{formatIDR(discountAmountValue)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between font-bold text-lg mt-3 pt-3 border-t border-slate-300 text-slate-900">
-                    <span>TOTAL</span>
-                    <span>{formatIDR(totalAmount)}</span>
+                  <div className={`flex flex-wrap justify-between items-center gap-x-2 gap-y-1 font-bold text-sm md:text-lg text-slate-900 ${rincianStrukTerbuka ? 'mt-1 pt-1 border-t border-slate-300' : ''} md:mt-3 md:pt-3 md:border-t md:border-slate-300`}>
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span>TOTAL</span>
+                      <button
+                        type="button"
+                        onClick={() => setRincianStrukTerbuka(v => !v)}
+                        aria-expanded={rincianStrukTerbuka}
+                        className="md:hidden font-sans text-[10px] font-semibold text-primary bg-primary/10 rounded-full px-2 py-0.5 whitespace-nowrap cursor-pointer"
+                      >
+                        {rincianStrukTerbuka ? 'Tutup ▴' : `Rincian ${cart.reduce((s, i) => s + i.qty, 0)} item ▾`}
+                      </button>
+                    </span>
+                    <span className="whitespace-nowrap">{formatIDR(totalAmount)}</span>
                   </div>
                 </div>
               </div>
 
               {/* Sisi Kanan: Input Pembayaran & Numpad */}
-              <div className="w-full md:w-7/12 flex flex-col bg-white overflow-hidden max-h-[90vh]">
+              <div className="w-full md:w-7/12 flex flex-col bg-white overflow-hidden flex-1 min-h-0 md:max-h-[90vh]">
                 {/* Header (Fixed) */}
-                <div className="flex justify-between items-center px-4 md:px-6 py-4 border-b border-slate-100 shrink-0">
+                <div className="hidden md:flex justify-between items-center px-6 py-4 border-b border-slate-100 shrink-0">
                   <h3 className="text-xl font-bold text-slate-800">Detail Pembayaran</h3>
-                  <button onClick={() => setShowPaymentModal(false)} className="p-2 hover:bg-slate-100 rounded-full text-slate-500 transition-colors cursor-pointer">
+                  <button onClick={() => setShowPaymentModal(false)} aria-label="Tutup" className="p-2 hover:bg-slate-100 rounded-full text-slate-500 transition-colors cursor-pointer">
                     <X size={20} />
                   </button>
                 </div>
 
                 {/* Scrollable Form Body */}
-                <div className="flex-1 overflow-y-auto p-3 md:p-6 space-y-4.5 touch-scroll">
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 md:p-6 space-y-2.5 md:space-y-4.5 touch-scroll">
                   {/* Customer & Phone & Table */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label htmlFor="customerNameInput" className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Pelanggan</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 md:gap-3">
+                    <div className="col-span-2 sm:col-span-1 min-w-0">
+                      <label htmlFor="customerNameInput" className="block text-[10px] md:text-xs font-semibold text-slate-500 mb-0.5 md:mb-1.5 uppercase tracking-wider">Pelanggan</label>
                       <input
                         id="customerNameInput"
                         type="text"
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
+                        className="w-full px-2.5 py-1.5 md:p-2.5 bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
                         placeholder="Nama (Opsional)"
                         value={customerName === 'Pelanggan Umum' ? '' : customerName}
                         onChange={(e) => setCustomerName(e.target.value || 'Pelanggan Umum')}
                         disabled={!!selectedCustomerId}
                       />
                     </div>
-                    <div>
-                      <label htmlFor="customerPhoneInput" className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">No. HP / WA</label>
+                    <div className="min-w-0">
+                      <label htmlFor="customerPhoneInput" className="block text-[10px] md:text-xs font-semibold text-slate-500 mb-0.5 md:mb-1.5 uppercase tracking-wider">No. HP / WA</label>
                       <input
                         id="customerPhoneInput"
                         type="text"
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
+                        className="w-full px-2.5 py-1.5 md:p-2.5 bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
                         placeholder="0812..."
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                         disabled={!!selectedCustomerId}
                       />
                     </div>
-                    <div>
-                      <label htmlFor="tableNumberInput" className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Meja</label>
+                    <div className="min-w-0">
+                      <label htmlFor="tableNumberInput" className="block text-[10px] md:text-xs font-semibold text-slate-500 mb-0.5 md:mb-1.5 uppercase tracking-wider">Meja</label>
                       <input
                         id="tableNumberInput"
                         type="text"
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
+                        className="w-full px-2.5 py-1.5 md:p-2.5 bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs"
                         placeholder="Cth: 04"
                         value={tableNumber}
                         onChange={(e) => setTableNumber(e.target.value)}
@@ -1390,17 +1421,17 @@ export const POS: React.FC = () => {
 
                   {/* Payment Method */}
                   <div>
-                    <span className="block text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wider">Metode Pembayaran</span>
-                    <div className="grid grid-cols-3 gap-3">
+                    <span className="block text-[10px] md:text-xs font-semibold text-slate-500 mb-1 md:mb-2 uppercase tracking-wider">Metode Pembayaran</span>
+                    <div className="grid grid-cols-3 gap-1.5 md:gap-3">
                       <button
                         onClick={() => {
                           setPaymentMethod(PaymentMethod.CASH);
                           setSelectedBankId('');
                           if (paymentNote === 'BON Pembelian Barang (Hutang)') setPaymentNote('');
                         }}
-                        className={`p-3 rounded-xl border-2 text-sm font-bold flex flex-col items-center gap-1.5 transition-all cursor-pointer ${paymentMethod === PaymentMethod.CASH ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
+                        className={`px-1 py-1.5 md:p-3 rounded-lg md:rounded-xl border-2 text-[10px] md:text-sm leading-tight text-center font-bold flex flex-col items-center gap-0.5 md:gap-1.5 transition-all cursor-pointer ${paymentMethod === PaymentMethod.CASH ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
                       >
-                        <Banknote size={22} /> TUNAI
+                        <Banknote size={22} className="size-4 md:size-[22px] shrink-0" /> TUNAI
                       </button>
                       <button
                         onClick={() => {
@@ -1408,9 +1439,9 @@ export const POS: React.FC = () => {
                           setAmountPaid(totalAmount.toString());
                           if (paymentNote === 'BON Pembelian Barang (Hutang)') setPaymentNote('');
                         }}
-                        className={`p-3 rounded-xl border-2 text-sm font-bold flex flex-col items-center gap-1.5 transition-all cursor-pointer ${paymentMethod === PaymentMethod.TRANSFER ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
+                        className={`px-1 py-1.5 md:p-3 rounded-lg md:rounded-xl border-2 text-[10px] md:text-sm leading-tight text-center font-bold flex flex-col items-center gap-0.5 md:gap-1.5 transition-all cursor-pointer ${paymentMethod === PaymentMethod.TRANSFER ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
                       >
-                        <CreditCard size={22} /> TRANSFER
+                        <CreditCard size={22} className="size-4 md:size-[22px] shrink-0" /> TRANSFER
                       </button>
                       <button
                         onClick={() => {
@@ -1419,71 +1450,62 @@ export const POS: React.FC = () => {
                           setAmountPaid('0');
                           setSelectedBankId('');
                         }}
-                        className={`p-3 rounded-xl border-2 text-sm font-bold flex flex-col items-center gap-1.5 transition-all cursor-pointer ${(paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON) ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
+                        className={`px-1 py-1.5 md:p-3 rounded-lg md:rounded-xl border-2 text-[10px] md:text-sm leading-tight text-center font-bold flex flex-col items-center gap-0.5 md:gap-1.5 transition-all cursor-pointer ${(paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON) ? 'border-primary bg-primary/5 text-primary shadow-xs' : 'border-slate-100 bg-white text-slate-500 hover:border-slate-200 hover:bg-slate-50'}`}
                       >
-                        <Receipt size={22} /> BON / HUTANG
+                        <Receipt size={22} className="size-4 md:size-[22px] shrink-0" /> BON / HUTANG
                       </button>
                     </div>
                   </div>
 
                   {/* Bank Selector */}
                   {(paymentMethod === PaymentMethod.TRANSFER || paymentMethod === PaymentMethod.TEMPO) && (
-                    <div className="animate-fade-in">
-                      <label htmlFor="bankSelect" className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">
-                        {paymentMethod === PaymentMethod.TRANSFER ? 'Rekening / E-Wallet Tujuan' : 'Rekening Tujuan (Jika DP)'}
-                      </label>
-                      <select
-                        id="bankSelect"
-                        name="bankSelect"
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all font-medium text-slate-700"
-                        value={selectedBankId}
-                        onChange={e => setSelectedBankId(e.target.value)}
-                      >
-                        <option value="">-- Pilih Bank / E-Wallet --</option>
-                        {banks.sort((a, b) => a.bankName.localeCompare(b.bankName)).map(b => (
-                          <option key={b.id} value={b.id}>{b.bankName} - {b.accountNumber}</option>
-                        ))}
-                      </select>
-                    </div>
+                    <BankSelectorGrid
+                      banks={banks}
+                      selectedBankId={selectedBankId}
+                      onSelect={setSelectedBankId}
+                      label={paymentMethod === PaymentMethod.TRANSFER ? 'Rekening / E-Wallet Tujuan' : 'Rekening Tujuan (Jika DP)'}
+                      accent="primary"
+                      allowDeselect={paymentMethod === PaymentMethod.TEMPO}
+                    />
                   )}
 
                   {/* Amount & Numpad (Only for Cash or Tempo) */}
                   {(paymentMethod === PaymentMethod.CASH || paymentMethod === PaymentMethod.TEMPO) && (
-                    <div className="animate-fade-in space-y-4">
+                    <div className="animate-fade-in space-y-2 md:space-y-4">
                       <div>
-                        <div className="flex justify-between items-center mb-1.5">
-                          <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Jumlah Diterima</label>
+                        <div className="flex justify-between items-center mb-0.5 md:mb-1.5">
+                          <label className="block text-[10px] md:text-xs font-semibold text-slate-500 uppercase tracking-wider">Jumlah Diterima</label>
                         </div>
                         <div className="relative">
-                          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xl">Rp</span>
+                          <span className="absolute left-2.5 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm md:text-xl">Rp</span>
                           <input
                             type="text"
                             readOnly
-                            className="w-full pl-12 pr-4 py-3 input-nominal-besar font-bold text-slate-900 bg-white border-2 border-slate-200 rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
+                            className="w-full pl-8 md:pl-12 pr-2.5 md:pr-4 py-1.5 md:py-3 input-nominal-besar font-bold text-slate-900 bg-white border-2 border-slate-200 rounded-lg md:rounded-xl focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
                             value={formatNumber(parseFloat(amountPaid || '0'))}
                             placeholder="0"
                           />
                         </div>
 
                         {/* Quick Cash Buttons */}
-                        <div className="grid grid-cols-4 gap-2 mt-2">
-                          <button onClick={() => setAmountPaid(totalAmount.toString())} className="py-2 bg-primary/10 text-primary font-bold rounded-lg text-sm hover:bg-primary/20 transition-colors cursor-pointer">Uang Pas</button>
-                          <button onClick={() => setAmountPaid((parseInt(amountPaid || '0') + 50000).toString())} className="py-2 bg-slate-100 text-slate-700 font-bold rounded-lg text-sm hover:bg-slate-200 transition-colors cursor-pointer">+50k</button>
-                          <button onClick={() => setAmountPaid((parseInt(amountPaid || '0') + 100000).toString())} className="py-2 bg-slate-100 text-slate-700 font-bold rounded-lg text-sm hover:bg-slate-200 transition-colors cursor-pointer">+100k</button>
-                          <button onClick={() => setAmountPaid('')} className="py-2 bg-red-100 text-red-600 font-bold rounded-lg text-sm hover:bg-red-200 transition-colors cursor-pointer">Clear</button>
+                        <div className="grid grid-cols-4 gap-1.5 md:gap-2 mt-1.5 md:mt-2">
+                          <button onClick={() => setAmountPaid(totalAmount.toString())} className="px-1 py-1.5 md:py-2 bg-primary/10 text-primary font-bold rounded-lg text-[10px] sm:text-xs md:text-sm whitespace-nowrap hover:bg-primary/20 transition-colors cursor-pointer">Uang Pas</button>
+                          <button onClick={() => setAmountPaid((parseInt(amountPaid || '0') + 50000).toString())} className="px-1 py-1.5 md:py-2 bg-slate-100 text-slate-700 font-bold rounded-lg text-[10px] sm:text-xs md:text-sm whitespace-nowrap hover:bg-slate-200 transition-colors cursor-pointer">+50.000</button>
+                          <button onClick={() => setAmountPaid((parseInt(amountPaid || '0') + 100000).toString())} className="px-1 py-1.5 md:py-2 bg-slate-100 text-slate-700 font-bold rounded-lg text-[10px] sm:text-xs md:text-sm whitespace-nowrap hover:bg-slate-200 transition-colors cursor-pointer">+100.000</button>
+                          <button onClick={() => setAmountPaid('')} className="px-1 py-1.5 md:py-2 bg-red-100 text-red-600 font-bold rounded-lg text-[10px] sm:text-xs md:text-sm whitespace-nowrap hover:bg-red-200 transition-colors cursor-pointer">Clear</button>
                         </div>
                       </div>
 
                       {/* Numeric Keypad */}
-                      <div className="grid grid-cols-3 gap-2 select-none">
+                      <div className="grid grid-cols-3 gap-1.5 md:gap-2 select-none">
                         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (
-                          <button key={num} onClick={() => setAmountPaid(prev => (prev === '0' || !prev ? num.toString() : prev + num))} className="py-3 text-xl font-bold bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">
+                          <button key={num} onClick={() => setAmountPaid(prev => (prev === '0' || !prev ? num.toString() : prev + num))} className="py-1.5 md:py-3 text-sm md:text-xl font-bold bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">
                             {num}
                           </button>
                         ))}
-                        <button onClick={() => setAmountPaid(prev => prev ? prev + '000' : '0')} className="py-3 text-xl font-bold bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">000</button>
-                        <button onClick={() => setAmountPaid(prev => (prev === '0' || !prev ? '0' : prev + '0'))} className="py-3 text-xl font-bold bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">0</button>
-                        <button onClick={() => setAmountPaid(prev => prev.slice(0, -1))} className="py-3 text-xl font-bold bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 active:bg-slate-300 transition-colors flex justify-center items-center cursor-pointer">
+                        <button onClick={() => setAmountPaid(prev => prev ? prev + '000' : '0')} className="py-1.5 md:py-3 text-sm md:text-xl font-bold bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">000</button>
+                        <button onClick={() => setAmountPaid(prev => (prev === '0' || !prev ? '0' : prev + '0'))} className="py-1.5 md:py-3 text-sm md:text-xl font-bold bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer">0</button>
+                        <button onClick={() => setAmountPaid(prev => prev.slice(0, -1))} className="py-1.5 md:py-3 text-sm md:text-xl font-bold bg-slate-100 border border-slate-200 rounded-lg md:rounded-xl hover:bg-slate-200 active:bg-slate-300 transition-colors flex justify-center items-center cursor-pointer">
                           ⌫
                         </button>
                       </div>
@@ -1491,16 +1513,16 @@ export const POS: React.FC = () => {
                   )}
 
                   {/* Notes (Fully visible & clean) */}
-                  <div className="pt-1">
-                    <label htmlFor="modalPaymentNote" className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">
+                  <div className="md:pt-1">
+                    <label htmlFor="modalPaymentNote" className="block text-[10px] md:text-xs font-semibold text-slate-500 mb-0.5 md:mb-1.5 uppercase tracking-wider">
                       Catatan Transaksi (Opsional)
                     </label>
                     <div className="relative">
-                      <StickyNote size={18} className="absolute left-3.5 top-3 text-slate-400" />
+                      <StickyNote size={18} className="absolute left-3 md:left-3.5 top-1/2 -translate-y-1/2 size-4 md:size-[18px] text-slate-400" />
                       <input
                         id="modalPaymentNote"
                         type="text"
-                        className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400"
+                        className="w-full pl-9 md:pl-11 pr-3 md:pr-4 py-1.5 md:py-2.5 bg-slate-50 border border-slate-200 rounded-lg md:rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400"
                         placeholder="Tambahkan catatan jika ada..."
                         value={paymentNote}
                         onChange={e => setPaymentNote(e.target.value)}
@@ -1510,9 +1532,9 @@ export const POS: React.FC = () => {
 
                   {/* Summary / Change */}
                   {(paymentMethod === PaymentMethod.CASH) && parseFloat(amountPaid) >= totalAmount && (
-                    <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 flex justify-between items-center animate-fade-in">
-                      <span className="text-emerald-700 font-bold uppercase tracking-wider text-sm">Kembalian</span>
-                      <span className="text-xl md:text-2xl font-black text-emerald-600">{formatIDR(parseFloat(amountPaid) - totalAmount)}</span>
+                    <div className="px-2.5 py-1.5 md:p-4 bg-emerald-50 rounded-lg md:rounded-xl border border-emerald-200 flex justify-between items-center gap-2 animate-fade-in">
+                      <span className="text-emerald-700 font-bold uppercase tracking-wider text-[10px] md:text-sm">Kembalian</span>
+                      <span className="text-sm md:text-2xl font-black text-emerald-600 whitespace-nowrap">{formatIDR(parseFloat(amountPaid) - totalAmount)}</span>
                     </div>
                   )}
 
@@ -1535,38 +1557,38 @@ export const POS: React.FC = () => {
                         : 'bg-orange-50 border-orange-200';
 
                     return (
-                      <div className={`p-4 rounded-xl border animate-fade-in space-y-2 ${warna}`}>
-                        <div className="flex justify-between items-center">
-                          <span className="text-orange-700 font-bold uppercase tracking-wider text-sm">Sisa Hutang BON</span>
-                          <span className="text-xl md:text-2xl font-black text-orange-600">{formatIDR(bonBaru)}</span>
+                      <div className={`px-2.5 py-1.5 md:p-4 rounded-lg md:rounded-xl border animate-fade-in space-y-1 md:space-y-2 ${warna}`}>
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="text-orange-700 font-bold uppercase tracking-wider text-[10px] md:text-sm">Sisa Hutang BON</span>
+                          <span className="text-sm md:text-2xl font-black text-orange-600 whitespace-nowrap">{formatIDR(bonBaru)}</span>
                         </div>
 
                         {bonLamaPelanggan > 0 && (
-                          <div className="pt-2 border-t border-orange-200/70 space-y-1">
-                            <div className="flex justify-between items-center text-[13px]">
-                              <span className="text-slate-600 font-semibold">BON lama {customerName}</span>
-                              <span className="font-bold text-slate-700">{formatIDR(bonLamaPelanggan)}</span>
+                          <div className="pt-1.5 md:pt-2 border-t border-orange-200/70 space-y-0.5 md:space-y-1">
+                            <div className="flex justify-between items-center gap-2 text-[11px] md:text-[13px]">
+                              <span className="text-slate-600 font-semibold min-w-0 truncate">BON lama {customerName}</span>
+                              <span className="font-bold text-slate-700 whitespace-nowrap">{formatIDR(bonLamaPelanggan)}</span>
                             </div>
-                            <div className="flex justify-between items-center text-[13px]">
+                            <div className="flex justify-between items-center gap-2 text-[11px] md:text-[13px]">
                               <span className="text-slate-800 font-bold uppercase tracking-wide">Total BON</span>
-                              <span className="font-black text-slate-900">{formatIDR(totalBon)}</span>
+                              <span className="font-black text-slate-900 whitespace-nowrap">{formatIDR(totalBon)}</span>
                             </div>
                           </div>
                         )}
 
                         {tanpaNama && (
-                          <p className="text-[13px] font-bold text-rose-700 leading-snug pt-1">
+                          <p className="text-[11px] md:text-[13px] font-bold text-rose-700 leading-snug pt-0.5 md:pt-1">
                             BON butuh nama pelanggan — isi dulu nama atau pilih pelanggan terdaftar.
                           </p>
                         )}
                         {!tanpaNama && ditolak && (
-                          <p className="text-[13px] font-bold text-rose-700 leading-snug pt-1">
+                          <p className="text-[11px] md:text-[13px] font-bold text-rose-700 leading-snug pt-0.5 md:pt-1">
                             Melebihi batas {formatIDR(BATAS_TOLAK_BON)}. BON akan ditolak —
                             {customerName} harus melunasi {formatIDR(totalBon - BATAS_TOLAK_BON)} lebih dulu.
                           </p>
                         )}
                         {!tanpaNama && diperingatkan && (
-                          <p className="text-[13px] font-bold text-amber-800 leading-snug pt-1">
+                          <p className="text-[11px] md:text-[13px] font-bold text-amber-800 leading-snug pt-0.5 md:pt-1">
                             Sudah melewati {formatIDR(BATAS_PERINGATAN_BON)}. Sisa ruang BON {formatIDR(BATAS_TOLAK_BON - totalBon)}.
                           </p>
                         )}
@@ -1576,8 +1598,8 @@ export const POS: React.FC = () => {
                 </div>
 
                 {/* Fixed Footer Action */}
-                <div className="p-4 sm:p-6 bg-white border-t border-slate-200 flex gap-3 shrink-0 shadow-lg z-20">
-                  <button onClick={() => setShowPaymentModal(false)} className="px-4 md:px-6 py-3.5 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold transition-colors cursor-pointer">Batal</button>
+                <div className="px-2.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:p-6 bg-white border-t border-slate-200 flex gap-2 md:gap-3 shrink-0 shadow-lg z-20">
+                  <button onClick={() => setShowPaymentModal(false)} className="px-3 md:px-6 py-2 md:py-3.5 text-xs md:text-base text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg md:rounded-xl font-bold transition-colors cursor-pointer">Batal</button>
                   <button
                     onClick={() => {
                       if (paymentMethod === PaymentMethod.TRANSFER) {
@@ -1591,12 +1613,12 @@ export const POS: React.FC = () => {
                         handleCheckout();
                       }
                     }}
-                    className="flex-1 py-3.5 bg-primary text-white rounded-xl font-bold shadow-xl shadow-primary/30 hover:bg-primary-hover hover:-translate-y-0.5 active:translate-y-0 transition-all flex items-center justify-center gap-2 text-lg cursor-pointer"
+                    className="flex-1 py-2 md:py-3.5 bg-primary text-white rounded-lg md:rounded-xl font-bold shadow-xl shadow-primary/30 hover:bg-primary-hover hover:-translate-y-0.5 active:translate-y-0 transition-all flex items-center justify-center gap-1.5 md:gap-2 text-sm md:text-lg cursor-pointer"
                   >
                     {paymentMethod === PaymentMethod.TRANSFER ? (
-                      <>Generate QRIS <ScanLine size={22} /></>
+                      <>Generate QRIS <ScanLine size={22} className="size-4 md:size-[22px]" /></>
                     ) : (
-                      <><Printer size={22} /> Bayar & Cetak</>
+                      <><Printer size={22} className="size-4 md:size-[22px]" /> Bayar & Cetak</>
                     )}
                   </button>
                 </div>
@@ -1608,59 +1630,18 @@ export const POS: React.FC = () => {
       }
 
       {/* QRIS Dedicated Popup Modal */}
-      {
-        showQrisModal && paymentMethod === PaymentMethod.TRANSFER && selectedBankId && createPortal(
-          <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-slate-900/95 backdrop-blur-md z-[10000] flex items-center justify-center p-4 md:p-8 animate-fade-in">
-            <div className="bg-white rounded-[2rem] w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col md:flex-row relative animate-scale-in">
-              <button
-                onClick={() => setShowQrisModal(false)}
-                className="absolute top-4 right-4 p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-full transition-colors z-10"
-              >
-                <X size={24} />
-              </button>
-
-              {/* Left Side: QR Code Area */}
-              <div className="w-full md:w-1/2 bg-slate-50 p-4 md:p-6 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-slate-200">
-                <div className="w-full max-w-[320px] origin-center mx-auto">
-                  {(() => {
-                    const selectedBank = banks.find(b => b.id === selectedBankId);
-                    return selectedBank ? (
-                      <PaymentQRCode
-                        amount={totalAmount}
-                        bank={selectedBank}
-                        storeName={storeSettings?.name}
-                        size={280}
-                      />
-                    ) : null;
-                  })()}
-                </div>
-              </div>
-
-              {/* Right Side: Details and Action */}
-              <div className="w-full md:w-1/2 p-8 md:p-12 flex flex-col justify-center">
-                <h3 className="text-lg md:text-3xl font-black text-slate-800 mb-2">Selesaikan Pembayaran</h3>
-                <p className="text-slate-500 mb-10 text-lg">Mohon tunjukkan layar ini kepada pelanggan untuk dipindai.</p>
-
-                <div className="mb-12">
-                  <p className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Total Tagihan</p>
-                  <p className="text-5xl font-black text-primary">{formatIDR(totalAmount)}</p>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setShowQrisModal(false);
-                    handleCheckout(); // Actually process the transaction
-                  }}
-                  className="w-full py-5 bg-emerald-500 text-white rounded-2xl font-bold shadow-xl shadow-emerald-500/30 hover:bg-emerald-600 hover:-translate-y-1 active:translate-y-0 transition-all flex items-center justify-center gap-3 text-xl"
-                >
-                  Konfirmasi Sukses <Printer size={28} />
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )
-      }
+      <QrisPaymentModal
+        isOpen={showQrisModal && paymentMethod === PaymentMethod.TRANSFER && !!selectedBankId}
+        onClose={() => setShowQrisModal(false)}
+        onConfirm={() => {
+          setShowQrisModal(false);
+          handleCheckout();
+        }}
+        amount={totalAmount}
+        bank={banks.find(b => b.id === selectedBankId)}
+        storeName={storeSettings?.name}
+        accent="primary"
+      />
 
       {/* Success Modal */}
       {showSuccessModal && createPortal(
@@ -1818,6 +1799,7 @@ export const POS: React.FC = () => {
                             <button
                               onClick={() => {
                                 handleLoadOpenBill(b);
+                                setRincianStrukTerbuka(false);
                                 setShowPaymentModal(true);
                               }}
                               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm transition-colors"

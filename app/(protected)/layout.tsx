@@ -9,6 +9,7 @@ import { auth } from "../../src/lib/firebase";
 import { Layout } from "../../components/Layout";
 import { UserRole } from "../../types";
 import { Loading } from "../../components/Loading";
+import type { FinanceTab } from "../../screens/Finance";
 
 // POS tetap di-impor statis: itu start_url aplikasi dan layar yang
 // dibuka kasir sepanjang hari, jadi tidak boleh menunggu chunk terpisah.
@@ -41,7 +42,6 @@ const Finance = lazyScreen(() => import("../../screens/Finance"), "Finance");
 const MonthlyReport = lazyScreen(() => import("../../screens/MonthlyReport"), "MonthlyReport");
 const Products = lazyScreen(() => import("../../screens/Products"), "Products");
 const RealStockCheck = lazyScreen(() => import("../../screens/RealStockCheck"), "RealStockCheck");
-const ReturnHistory = lazyScreen(() => import("../../screens/ReturnHistory"), "ReturnHistory");
 const Settings = lazyScreen(() => import("../../screens/Settings"), "Settings");
 const SoldItems = lazyScreen(() => import("../../screens/SoldItems"), "SoldItems");
 const TransferHistory = lazyScreen(() => import("../../screens/TransferHistory"), "TransferHistory");
@@ -58,30 +58,41 @@ const pageMap: Record<
   {
     component: React.ComponentType<any>;
     requiresCurrentUser?: boolean;
-    defaultTab?:
-      | "history"
-      | "debt_customer"
-      | "purchase_history"
-      | "debt_supplier"
-      | "cashflow";
+    defaultTab?: FinanceTab;
+    /** Khusus Finance: tab yang tampil di halaman ini. */
+    tabs?: FinanceTab[];
+    judul?: string;
   }
 > = {
   dashboard: { component: Dashboard },
   pos: { component: POS },
   products: { component: Products },
+  // Tiga halaman terpisah dari satu komponen Finance — dulu satu menu
+  // "Riwayat & Utang" bertab. Lihat prop `tabs` di screens/Finance.tsx.
   transactions: {
     component: Finance,
     requiresCurrentUser: true,
     defaultTab: "history",
+    tabs: ["history"],
   },
-  finance: { component: Finance, requiresCurrentUser: true },
+  piutang_pelanggan: {
+    component: Finance,
+    requiresCurrentUser: true,
+    defaultTab: "debt_customer",
+    tabs: ["debt_customer"],
+  },
+  finance: {
+    component: Finance,
+    requiresCurrentUser: true,
+    defaultTab: "cashflow",
+    tabs: ["cashflow", "profit_loss", "manual_cash_report"],
+  },
   customer_history: { component: CustomerHistory, requiresCurrentUser: true },
   travel_commission: { component: TravelAgentCommission, requiresCurrentUser: true },
   visitor_data: { component: VisitorData, requiresCurrentUser: true },
   real_stock_check: { component: RealStockCheck, requiresCurrentUser: true },
   sold_items: { component: SoldItems, requiresCurrentUser: true },
   transfer_history: { component: TransferHistory, requiresCurrentUser: true },
-  return_history: { component: ReturnHistory, requiresCurrentUser: true },
   settings: { component: Settings },
   about: { component: About },
   barcode: { component: BarcodeGenerator },
@@ -180,9 +191,15 @@ export default function ProtectedLayout({
     if (pageEntry.defaultTab) {
       props.defaultTab = pageEntry.defaultTab;
     }
+    if (pageEntry.tabs) {
+      props.tabs = pageEntry.tabs;
+    }
     PageContent = (
       <div className="min-h-full">
-        <PageComponent {...props} />
+        {/* key: Riwayat Transaksi, Piutang Pelanggan, dan Keuangan memakai
+            komponen yang sama. Tanpa key, React memakai ulang state-nya
+            saat pindah menu, jadi tab lama tetap terbuka. */}
+        <PageComponent key={activePage} {...props} />
       </div>
     );
   } else {

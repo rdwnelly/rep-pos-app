@@ -811,7 +811,7 @@ export const VisitorData: React.FC<Props> = ({ currentUser }) => {
                 <div key={seg} className="px-4 py-2.5">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-semibold text-slate-700">{SEGMENT_LABEL[seg] || seg}</span>
-                    <span className="text-xs font-black text-slate-800">{formatNumber(pax)} <span className="font-normal text-slate-400">({persen.toFixed(1)}%)</span></span>
+                    <span className="text-xs font-black text-slate-800">{formatNumber(pax)} <span className="font-normal text-slate-400">({formatNumber(persen, 1)}%)</span></span>
                   </div>
                   <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div className="h-full bg-primary rounded-full" style={{ width: `${persen}%` }} />

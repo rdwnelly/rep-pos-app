@@ -1,0 +1,47 @@
+/* ==========================================================================
+   03 · TIPOGRAFI — skala ukuran huruf
+   ==========================================================================
+   Enam ukuran saja. Pakai kelas ini, jangan merakit text-[11px] md:text-sm
+   sendiri di setiap layar — dari situlah ukuran huruf jadi tidak seragam.
+
+   Kelas                 HP (font dasar 14px)   Laptop
+   .teks-judul-halaman   16px tebal             24px tebal
+   .teks-judul-bagian    14px tebal             16px tebal
+   .teks-isi             12px                   14px
+   .teks-label           10px KAPITAL tebal     12px KAPITAL tebal
+   .teks-keterangan      11px abu-abu           12px abu-abu
+   .teks-nominal-besar   24px sangat tebal      30px sangat tebal
+
+   (Ukuran ditulis dalam rem, jadi ikut kepadatan HP di 02-dasar.css.)
+   ========================================================================== */
+
+.teks-judul-halaman {
+    @apply text-base md:text-2xl font-bold leading-tight text-slate-800;
+}
+
+.teks-judul-bagian {
+    @apply text-sm md:text-base font-bold leading-snug text-slate-800;
+}
+
+.teks-isi {
+    @apply text-xs md:text-sm leading-normal text-slate-700;
+}
+
+.teks-label {
+    @apply text-[10px] md:text-xs font-bold uppercase tracking-wider leading-tight text-slate-500;
+}
+
+.teks-keterangan {
+    @apply text-[11px] md:text-xs leading-snug text-slate-500;
+}
+
+/* Angka yang dicocokkan dengan uang fisik (setoran, total bayar).
+   Angka tabular: digit selebar sama, jadi kolom angka rata. */
+.teks-nominal-besar {
+    @apply text-2xl md:text-3xl font-black leading-tight tabular-nums;
+}
+
+/* Angka di tabel & daftar: rata dan tidak terpotong ke baris baru */
+.angka {
+    @apply tabular-nums whitespace-nowrap;
+}

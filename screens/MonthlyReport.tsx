@@ -6,7 +6,9 @@ import { StorageService } from '../services/storage';
 import { syncBeritaAcaraExpensesToCashFlow } from '../services/beritaAcaraExpenseSync';
 import { resolveBeritaAcaraExpenseAmount, findSuspectedDuplicateOpex } from '../services/beritaAcaraExpensePlan';
 import type { BeritaAcaraExpenseRow } from '../services/beritaAcaraExpensePlan';
-import { formatIDR, formatDate, formatDateDateOnly, exportToCSV, exportToExcel, generateId, toMySQLDate, dayWindow, parseWaktuToko, hariToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, tambahHari, toCanonicalDay } from '../utils';
+import { formatIDR, formatNumber, tampilNominalInput, formatDate, formatDateDateOnly, exportToCSV, exportToExcel, generateId, toMySQLDate, dayWindow, parseWaktuToko, hariToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, tambahHari, toCanonicalDay } from '../utils';
+import { hitungMetrikPenjualan, jenisKasKeluar, jenisKasMasuk, LABEL_BUKAN_BEBAN } from '../utils/labaRugi';
+import type { JenisKasKeluar } from '../utils/labaRugi';
 import {
     Calculator, Calendar, Tag, TrendingDown, TrendingUp, PiggyBank, Printer,
     FileSpreadsheet, Download, ChevronLeft, ChevronRight, DollarSign,
@@ -20,6 +22,7 @@ import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { CashFlowType, PaymentMethod, TransactionType, StoreSettings, StockAdjustment, PaymentStatus, Transaction, CashFlow, BankAccount, Product, UserRole } from '../types';
 import { useCurrentUser } from '../hooks/useCurrentUser';
+import { BarisAksi, JudulHalaman, MenuLainnya, TabHalaman } from '../components/responsif';
 
 // WhatsApp Icon SVG
 const WhatsAppIcon = ({ size = 16 }: { size?: number }) => (
@@ -194,6 +197,11 @@ export const MonthlyReport: React.FC = () => {
 
     // Manual OPEX & WhatsApp State
     const [isSharingWA, setIsSharingWA] = useState<boolean>(false);
+    // Di HP dokumen A4 dilipat secara bawaan. Elemennya TIDAK di-display:none
+    // melainkan digeser ke luar layar dengan lebar A4 tetap (210mm), supaya
+    // cetak dan PDF WhatsApp (html2canvas) tetap memotret dokumen utuh —
+    // bukan versi yang dipaksa selebar layar HP.
+    const [dokumenHpTerbuka, setDokumenHpTerbuka] = useState<boolean>(false);
     const [showExpenseModal, setShowExpenseModal] = useState<boolean>(false);
     const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
     const [categoryDetailsModal, setCategoryDetailsModal] = useState<{
@@ -378,80 +386,10 @@ export const MonthlyReport: React.FC = () => {
     // ========================================================
     // 1. REVENUE & SALES CALCULATIONS (PENDAPATAN USAHA)
     // ========================================================
-    const salesMetrics = useMemo(() => {
-        let grossSales = 0;
-        let returnsAmount = 0;
-        let discountAmount = 0;
-        let totalItemsSold = 0;
-        let totalHppCost = 0;
-        let cashSales = 0;
-        let qrSales = 0;
-        let transferSales = 0;
-        let debtSales = 0;
-
-        filteredTransactions.forEach(t => {
-            if (t.type === TransactionType.RETURN) {
-                returnsAmount += Math.abs(t.totalAmount || 0);
-            } else {
-                const totalAmt = t.subtotal || t.totalAmount || 0;
-                grossSales += totalAmt;
-                if (t.discountAmount) discountAmount += t.discountAmount;
-
-                // Payment Method Breakdown with exact mathematical consistency
-                const amt = t.totalAmount || 0;
-                const paid = t.amountPaid || 0;
-                const methodStr = (t.paymentMethod || '').toString().toUpperCase();
-                const isBon = methodStr === 'BON' || methodStr === 'TEMPO' || methodStr.includes('BON') || methodStr.includes('TEMPO') || methodStr.includes('HUTANG') || (t.paymentStatus !== PaymentStatus.PAID && (amt > paid));
-
-                if (isBon) {
-                    const unpaid = Math.max(0, amt - paid);
-                    debtSales += unpaid;
-                    // If customer paid DP or partial cash at checkout
-                    if (paid > 0) {
-                        if (methodStr === 'TRANSFER' || methodStr.includes('TRANSFER') || methodStr.includes('BANK')) {
-                            transferSales += paid;
-                        } else if (methodStr === 'QRIS' || methodStr.includes('QRIS')) {
-                            qrSales += paid;
-                        } else {
-                            cashSales += paid;
-                        }
-                    }
-                } else if (methodStr === 'CASH' || methodStr === 'TUNAI') {
-                    cashSales += amt;
-                } else if (methodStr === 'QRIS' || methodStr.includes('QRIS') || methodStr.includes('WALLET')) {
-                    qrSales += amt;
-                } else if (methodStr === 'TRANSFER' || methodStr.includes('TRANSFER') || methodStr.includes('BANK')) {
-                    transferSales += amt;
-                } else {
-                    cashSales += amt;
-                }
-
-                // Item & HPP Cost
-                if (Array.isArray(t.items)) {
-                    t.items.forEach(item => {
-                        totalItemsSold += item.qty;
-                        totalHppCost += (item.hpp || 0) * item.qty;
-                    });
-                }
-            }
-        });
-
-        const netSales = grossSales - returnsAmount - discountAmount;
-
-        return {
-            grossSales,
-            returnsAmount,
-            discountAmount,
-            netSales,
-            totalItemsSold,
-            totalHppCost,
-            cashSales,
-            qrSales,
-            transferSales,
-            debtSales,
-            totalTransactionsCount: filteredTransactions.length
-        };
-    }, [filteredTransactions]);
+    // Penjualan, diskon, retur, dan HPP — rumusnya di utils/labaRugi.ts.
+    // Dulu dihitung di sini dengan dua kesalahan: diskon transaksi Kasir
+    // terpotong dua kali, dan HPP barang yang diretur tetap dihitung.
+    const salesMetrics = useMemo(() => hitungMetrikPenjualan(filteredTransactions), [filteredTransactions]);
 
     // ========================================================
     // 2. DETAILED CATEGORY MATRIX (TUNAI vs NON-TUNAI vs TEMPO)
@@ -840,9 +778,20 @@ export const MonthlyReport: React.FC = () => {
             categoryItemsMap[k] = [];
         });
 
+        // cashExpenses / nonCashExpenses = SEMUA kas keluar — dipakai Setoran
+        // Fisik Kasir, karena refund retur, bayar supplier tunai, dan prive
+        // memang mengurangi uang di laci. bebanTunai / bebanNonTunai = hanya
+        // BEBAN — dipakai laba rugi.
         let cashExpenses = 0;
         let nonCashExpenses = 0;
+        let bebanTunai = 0;
+        let bebanNonTunai = 0;
         const periodExpenseList: CashFlow[] = [];
+        const bukanBeban: Record<Exclude<JenisKasKeluar, 'BEBAN'>, CashFlow[]> = {
+            RETUR_PENJUALAN: [],
+            PEMBAYARAN_SUPPLIER: [],
+            PENGAMBILAN_PEMILIK: [],
+        };
 
         filteredCashFlows.forEach(c => {
             if (!c) return;
@@ -853,6 +802,28 @@ export const MonthlyReport: React.FC = () => {
 
             if (c.type === CashFlowType.OUT) {
                 periodExpenseList.push(c);
+
+                if (c.paymentMethod === PaymentMethod.CASH || !c.paymentMethod) {
+                    cashExpenses += (c.amount || 0);
+                } else {
+                    nonCashExpenses += (c.amount || 0);
+                }
+
+                // Dulu SETIAP kas keluar dihitung beban operasional. Refund
+                // retur (sudah dikurangkan dari penjualan), pembayaran ke
+                // supplier (biayanya masuk lewat HPP), dan prive (pengambilan
+                // pemilik) dipisahkan di sini: tetap tercatat dan tetap
+                // mengurangi kas fisik, tapi tidak lagi mengurangi laba.
+                const jenis = jenisKasKeluar(c);
+                if (jenis !== 'BEBAN') {
+                    bukanBeban[jenis].push(c);
+                    return;
+                }
+                if (c.paymentMethod === PaymentMethod.CASH || !c.paymentMethod) {
+                    bebanTunai += (c.amount || 0);
+                } else {
+                    bebanNonTunai += (c.amount || 0);
+                }
 
                 let targetCategory = '';
                 if (text.includes('gaji') || text.includes('upah') || text.includes('salary') || text.includes('lembur') || text.includes('bonus')) {
@@ -890,12 +861,6 @@ export const MonthlyReport: React.FC = () => {
 
                 categoriesMap[targetCategory] += (c.amount || 0);
                 categoryItemsMap[targetCategory].push(c);
-
-                if (c.paymentMethod === PaymentMethod.CASH || !c.paymentMethod) {
-                    cashExpenses += (c.amount || 0);
-                } else {
-                    nonCashExpenses += (c.amount || 0);
-                }
             }
         });
 
@@ -907,12 +872,25 @@ export const MonthlyReport: React.FC = () => {
         const activeList = list.filter(item => item.amount > 0);
         const totalOperatingExpenses = list.reduce((sum, item) => sum + item.amount, 0);
 
+        const bukanBebanList = (Object.keys(bukanBeban) as Exclude<JenisKasKeluar, 'BEBAN'>[])
+            .map(jenis => ({
+                jenis,
+                label: LABEL_BUKAN_BEBAN[jenis],
+                amount: bukanBeban[jenis].reduce((sum, c) => sum + (c.amount || 0), 0),
+                items: bukanBeban[jenis],
+            }))
+            .filter(x => x.amount > 0);
+
         return {
             list,
             activeList,
             totalOperatingExpenses,
             cashExpenses,
             nonCashExpenses,
+            bebanTunai,
+            bebanNonTunai,
+            bukanBebanList,
+            totalBukanBeban: bukanBebanList.reduce((sum, x) => sum + x.amount, 0),
             periodExpenseList,
             categoryItemsMap
         };
@@ -968,22 +946,30 @@ export const MonthlyReport: React.FC = () => {
     // Non-operating items
     const nonOperatingMetrics = useMemo(() => {
         let otherIncome = 0;
-        let otherExpense = 0;
+        const otherExpense = 0;
 
+        let modalMasuk = 0;
         filteredCashFlows.forEach(c => {
-            if (c.type === CashFlowType.IN && !c.referenceId && c.category !== 'Pelunasan Piutang') {
-                otherIncome += c.amount;
-            }
-            if (c.type === CashFlowType.OUT && c.category === 'Dividen') {
-                otherExpense += c.amount;
-            }
+            if (c.type !== CashFlowType.IN) return;
+            // Dulu setiap kas masuk tanpa rujukan dihitung pendapatan —
+            // termasuk "Modal Tambahan", yang menambah kas tapi bukan laba.
+            // Akibatnya laba bersih bisa lebih besar daripada laba kotor.
+            const jenis = jenisKasMasuk(c);
+            if (jenis === 'PENDAPATAN_LAIN') otherIncome += (c.amount || 0);
+            else if (jenis === 'MODAL') modalMasuk += (c.amount || 0);
         });
+        // Dividen / prive dulu dikurangkan DUA KALI: sekali sebagai beban
+        // operasional, sekali lagi di sini. Keduanya pengambilan pemilik,
+        // bukan biaya usaha, jadi tidak mengurangi laba sama sekali —
+        // tercatat di "Pengeluaran bukan beban". otherExpense dibiarkan 0
+        // supaya tampilan yang memakainya tetap berjalan.
 
         const netNonOperating = otherIncome - otherExpense;
         return {
             otherIncome,
             otherExpense,
-            netNonOperating
+            netNonOperating,
+            modalMasuk
         };
     }, [filteredCashFlows]);
 
@@ -1158,7 +1144,7 @@ export const MonthlyReport: React.FC = () => {
             category: isStandard ? cf.category : 'LAINNYA',
             customCategory: isStandard ? '' : cf.category,
             description: cf.description || '',
-            amount: numAmount > 0 ? new Intl.NumberFormat('id-ID').format(numAmount) : '',
+            amount: numAmount > 0 ? tampilNominalInput(numAmount) : '',
             paymentMethod: (cf.paymentMethod as PaymentMethod) || PaymentMethod.CASH,
             bankId: cf.bankId || ''
         });
@@ -1530,22 +1516,24 @@ export const MonthlyReport: React.FC = () => {
             { 'A': '', 'B': '', 'C': '', 'D': '' },
             { 'A': 'II. REKAPITULASI HPP & LABA KOTOR', 'B': 'Jumlah (Rp)', 'C': 'Rasio (%)', 'D': '' },
             { 'A': 'Penjualan Bersih (Net Sales)', 'B': salesMetrics.netSales, 'C': '100.0%', 'D': '' },
-            { 'A': 'Total Modal HPP Barang', 'B': totalCOGS, 'C': `${((totalCOGS / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%`, 'D': '' },
-            { 'A': 'Laba Kotor (Gross Profit)', 'B': grossProfit, 'C': `${grossProfitMargin.toFixed(1)}%`, 'D': '' },
+            { 'A': 'Total Modal HPP Barang', 'B': totalCOGS, 'C': `${formatNumber(((totalCOGS / (salesMetrics.netSales || 1)) * 100), 1)}%`, 'D': '' },
+            { 'A': 'Laba Kotor (Gross Profit)', 'B': grossProfit, 'C': `${formatNumber(grossProfitMargin, 1)}%`, 'D': '' },
             { 'A': '', 'B': '', 'C': '', 'D': '' },
             { 'A': 'III. BEBAN OPERASIONAL (OPEX)', 'B': 'Jumlah (Rp)', 'C': 'Rasio (%)', 'D': '' },
             ...(expenseBreakdown.activeList.length > 0
                 ? expenseBreakdown.activeList.map(exp => ({
                     'A': exp.name,
                     'B': exp.amount,
-                    'C': `${((exp.amount / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%`,
+                    'C': `${formatNumber(((exp.amount / (salesMetrics.netSales || 1)) * 100), 1)}%`,
                     'D': ''
                 }))
                 : [{ 'A': 'Belum ada pengeluaran terinput', 'B': 0, 'C': '0.0%', 'D': '' }]
             ),
-            { 'A': 'TOTAL BEBAN OPERASIONAL', 'B': expenseBreakdown.totalOperatingExpenses, 'C': `${((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%`, 'D': '' },
+            { 'A': 'TOTAL BEBAN OPERASIONAL', 'B': expenseBreakdown.totalOperatingExpenses, 'C': `${formatNumber(((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100), 1)}%`, 'D': '' },
+            ...expenseBreakdown.bukanBebanList.map(x => ({ 'A': `  (Tidak mengurangi laba) ${x.label}`, 'B': x.amount, 'C': '', 'D': '' })),
+            ...(nonOperatingMetrics.otherIncome > 0 ? [{ 'A': 'PENDAPATAN LAIN', 'B': nonOperatingMetrics.otherIncome, 'C': '', 'D': '' }] : []),
             { 'A': '', 'B': '', 'C': '', 'D': '' },
-            { 'A': 'IV. LABA BERSIH (NET PROFIT)', 'B': netProfit, 'C': `${netProfitMargin.toFixed(1)}%`, 'D': '' },
+            { 'A': 'IV. LABA BERSIH (NET PROFIT)', 'B': netProfit, 'C': `${formatNumber(netProfitMargin, 1)}%`, 'D': '' },
             { 'A': 'V. SETORAN FISIK KASIR (NETTO)', 'B': physicalCashSettlement.nettoCash, 'C': 'Uang Fisik Kasir', 'D': '' },
             { 'A': '', 'B': '', 'C': '', 'D': '' },
             { 'A': 'VI. RINGKASAN PIUTANG PERIODE TUTUP BUKU', 'B': 'Jumlah (Rp)', 'C': '', 'D': '' },
@@ -1568,7 +1556,9 @@ export const MonthlyReport: React.FC = () => {
             ['Total Penjualan Bruto', salesMetrics.cashSales, salesMetrics.qrSales + salesMetrics.transferSales, salesMetrics.grossSales],
             ['Total HPP / Modal', categoryTotals.totalHppTunai, categoryTotals.totalHppNonTunai, totalCOGS],
             ['Laba Kotor (Gross Profit)', categoryTotals.profitTunai, categoryTotals.profitNonTunai, grossProfit],
-            ['Total Beban Operasional', expenseBreakdown.cashExpenses, expenseBreakdown.nonCashExpenses, expenseBreakdown.totalOperatingExpenses],
+            // Hanya BEBAN. cashExpenses mencakup semua kas keluar (refund, bayar
+            // supplier, prive) dan dipakai untuk setoran fisik, bukan laba rugi.
+            ['Total Beban Operasional', expenseBreakdown.bebanTunai, expenseBreakdown.bebanNonTunai, expenseBreakdown.totalOperatingExpenses],
             ['Laba Bersih (Net Profit)', '-', '-', netProfit],
             ['Setoran Kasir Tunai Netto', physicalCashSettlement.nettoCash, '-', physicalCashSettlement.nettoCash],
             ['Total Piutang Baru Terbit', '-', '-', receivablesData.totalNewDebtIssued],
@@ -1623,13 +1613,14 @@ export const MonthlyReport: React.FC = () => {
 
 *2. MODAL & LABA KOTOR*
 - Total HPP / Modal Produk: ${formatIDR(totalCOGS)}
-👉 *LABA KOTOR (GROSS PROFIT): ${formatIDR(grossProfit)} (${grossProfitMargin.toFixed(1)}%)*
+👉 *LABA KOTOR (GROSS PROFIT): ${formatIDR(grossProfit)} (${formatNumber(grossProfitMargin, 1)}%)*
 
 *3. BEBAN OPERASIONAL (OPEX)*
-- Total Pengeluaran: ${formatIDR(expenseBreakdown.totalOperatingExpenses)}
+- Total Beban Operasional: ${formatIDR(expenseBreakdown.totalOperatingExpenses)}${expenseBreakdown.totalBukanBeban > 0 ? `
+- Kas keluar bukan beban (retur/supplier/prive): ${formatIDR(expenseBreakdown.totalBukanBeban)}` : ''}
 
 *4. LABA BERSIH AKHIR (NET PROFIT)*
-💰 *LABA BERSIH NETTO: ${formatIDR(netProfit)} (${netProfitMargin.toFixed(1)}%)*
+💰 *LABA BERSIH NETTO: ${formatIDR(netProfit)} (${formatNumber(netProfitMargin, 1)}%)*
 
 *5. REKAPITULASI PIUTANG TOKO (BON)*
 - Total Piutang Baru: ${formatIDR(receivablesData.totalNewDebtIssued)}
@@ -1659,7 +1650,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
     };
 
     return (
-        <div className="space-y-6 animate-fade-in print:bg-white print:p-0 p-2 md:p-0">
+        <div className="space-y-3 md:space-y-6 animate-fade-in print:bg-white print:p-0">
             {/* Custom Print Stylesheet: Single A4 Page Perfect Fit with Executive Typography */}
             <style jsx global>{`
                 @media print {
@@ -1754,168 +1745,129 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                 }
             `}</style>
 
-            {/* Top Toolbar & Header Banner */}
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-200 pb-4 print:hidden">
-                <div>
-                    <div className="flex items-center gap-2.5">
-                        <div className="p-2 bg-gradient-to-br from-amber-700 to-amber-900 text-white rounded-xl shadow-md shadow-amber-800/20">
-                            <FileText size={22} />
-                        </div>
-                        <div>
-                            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                                Laporan Pemasukan & Tutup Buku
-                                <span className="bg-amber-100 text-amber-900 text-xs px-2.5 py-0.5 rounded-full font-bold border border-amber-300">
-                                    {periodMode === 'tutup_buku' ? 'Tgl 18 s/d 17' : 'Bulan Kalender'}
-                                </span>
-                            </h1>
-                            <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
-                                Rekapitulasi keuangan, pemasukan tunai & non-tunai, piutang, pengeluaran, serta laba bersih periode tutup buku berformat Berita Acara
-                            </p>
-                        </div>
+            {/* Judul halaman — di HP cukup "Laporan Bulanan" tanpa keterangan
+                panjang (pola fondasi: components/responsif/JudulHalaman). */}
+            <JudulHalaman
+                ikon={FileText}
+                judul="Laporan Pemasukan & Tutup Buku"
+                judulPendek="Laporan Bulanan"
+                keterangan="Rekapitulasi keuangan, pemasukan tunai & non-tunai, piutang, pengeluaran, serta laba bersih periode tutup buku berformat Berita Acara"
+            />
+
+            {/* Kartu kontrol: siklus, periode, lalu aksi.
+                HP: siklus (2 tombol sama lebar) → navigasi bulan selebar
+                layar → [Input Biaya ████] [⋯]. WhatsApp, Cetak, dan Excel
+                masuk menu ⋯ di HP; di laptop tampil sebagai tombol. */}
+            <div className="kartu flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-2.5 lg:gap-3 print:hidden">
+                <TabHalaman
+                    nilai={periodMode}
+                    onChange={setPeriodMode}
+                    pilihan={[
+                        { nilai: 'tutup_buku', ikon: Sparkles, label: 'Tutup Buku (18 s/d 17)', labelPendek: 'Tutup Buku (18–17)' },
+                        { nilai: 'calendar', ikon: Calendar, label: 'Kalender (1 s/d 31)', labelPendek: 'Kalender (1–31)' },
+                    ]}
+                />
+
+                {/* Navigasi bulan */}
+                <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl p-1">
+                    <button
+                        type="button"
+                        onClick={handlePrevMonth}
+                        className="tombol tombol-hantu tombol-ikon tombol-kecil"
+                        aria-label="Periode sebelumnya"
+                        title="Periode Sebelumnya"
+                    >
+                        <ChevronLeft size={16} />
+                    </button>
+                    <div className="flex items-center gap-1 px-1">
+                        <Calendar size={14} className="text-amber-700 shrink-0" />
+                        <select
+                            aria-label="Bulan"
+                            className="bg-transparent font-extrabold text-xs text-slate-800 outline-none cursor-pointer"
+                            value={selectedMonth}
+                            onChange={e => setSelectedMonth(Number(e.target.value))}
+                        >
+                            {months.map((m, i) => <option key={i} value={i}>{m}</option>)}
+                        </select>
+                        <select
+                            aria-label="Tahun"
+                            className="bg-transparent font-extrabold text-xs text-slate-800 outline-none cursor-pointer"
+                            value={selectedYear}
+                            onChange={e => setSelectedYear(Number(e.target.value))}
+                        >
+                            {years.map(y => <option key={y} value={y}>{y}</option>)}
+                        </select>
                     </div>
+                    <button
+                        type="button"
+                        onClick={handleNextMonth}
+                        className="tombol tombol-hantu tombol-ikon tombol-kecil"
+                        aria-label="Periode berikutnya"
+                        title="Periode Berikutnya"
+                    >
+                        <ChevronRight size={16} />
+                    </button>
                 </div>
 
-                {/* Period Selector & Action Controls */}
-                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-                    {/* Period Mode Switch (18 s/d 17 vs Kalender) */}
-                    <div className="flex items-center bg-slate-200/80 p-0.5 rounded-xl border border-slate-300 text-xs font-bold shadow-2xs">
-                        <button
-                            type="button"
-                            onClick={() => setPeriodMode('tutup_buku')}
-                            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${periodMode === 'tutup_buku'
-                                ? 'bg-amber-800 text-white shadow-xs'
-                                : 'text-slate-700 hover:text-slate-900'}`}
-                            title="Siklus Tutup Buku (Tgl 18 bulan lalu s/d 17 bulan ini)"
-                        >
-                            <Sparkles size={13} />
-                            Tutup Buku (18 s/d 17)
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setPeriodMode('calendar')}
-                            className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${periodMode === 'calendar'
-                                ? 'bg-white text-slate-900 shadow-xs'
-                                : 'text-slate-700 hover:text-slate-900'}`}
-                            title="Siklus Bulan Kalender (Tgl 1 s/d Akhir Bulan)"
-                        >
-                            <Calendar size={13} />
-                            Kalender (1 s/d 31)
-                        </button>
-                    </div>
-
-                    {/* Month Year Navigator Box */}
-                    <div className="flex items-center bg-white border border-slate-300 rounded-xl p-1 shadow-xs">
-                        <button
-                            type="button"
-                            onClick={handlePrevMonth}
-                            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
-                            title="Periode Sebelumnya"
-                        >
-                            <ChevronLeft size={16} />
-                        </button>
-
-                        <div className="flex items-center gap-1 px-2">
-                            <Calendar size={14} className="text-amber-700" />
-                            <select
-                                className="bg-transparent font-extrabold text-xs text-slate-800 outline-none cursor-pointer"
-                                value={selectedMonth}
-                                onChange={e => setSelectedMonth(Number(e.target.value))}
-                            >
-                                {months.map((m, i) => <option key={i} value={i}>{m}</option>)}
-                            </select>
-                            <span className="text-slate-300 font-light">/</span>
-                            <select
-                                className="bg-transparent font-extrabold text-xs text-slate-800 outline-none cursor-pointer"
-                                value={selectedYear}
-                                onChange={e => setSelectedYear(Number(e.target.value))}
-                            >
-                                {years.map(y => <option key={y} value={y}>{y}</option>)}
-                            </select>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={handleNextMonth}
-                            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
-                            title="Periode Berikutnya"
-                        >
-                            <ChevronRight size={16} />
-                        </button>
-                    </div>
-
-                    {/* Button Input Manual Pengeluaran (OPEX) */}
-                    <button
-                        onClick={handleOpenExpenseModal}
-                        className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 active:scale-95"
-                        title="Input Manual Beban Operasional / Pengeluaran (OPEX)"
-                    >
-                        <PlusCircle size={15} /> + Input Biaya (OPEX)
-                    </button>
-
-                    {/* Action Buttons Toolbar */}
-                    <button
-                        onClick={handlePrint}
-                        className="px-3.5 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-                        title="Cetak Dokumen Berita Acara A4"
-                    >
-                        <Printer size={15} className="text-slate-600" /> Cetak Berita Acara
-                    </button>
-                    <button
-                        onClick={handleExportExcel}
-                        className="px-3.5 py-2 bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-                        title="Ekspor Spreadsheet Excel"
-                    >
-                        <FileSpreadsheet size={15} className="text-emerald-700" /> Excel
-                    </button>
-                    <button
-                        onClick={handleShareWhatsApp}
-                        disabled={isSharingWA}
-                        className="px-3.5 py-2 bg-[#25D366] hover:bg-[#20ba5a] disabled:bg-green-300 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 active:scale-95"
-                        title="Ekspor PDF Dokumen & Otomatis Buka WhatsApp Web"
-                    >
-                        {isSharingWA ? <Loader2 size={14} className="animate-spin" /> : <WhatsAppIcon size={14} />} WhatsApp Web
-                    </button>
-                </div>
+                <BarisAksi
+                    className="lg:ml-auto md:flex-wrap"
+                    utama={{
+                        varian: 'bahaya',
+                        ikon: PlusCircle,
+                        onClick: handleOpenExpenseModal,
+                        title: 'Input Manual Beban Operasional / Pengeluaran (OPEX)',
+                        children: 'Input Biaya',
+                    }}
+                    lainnya={[
+                        { label: isSharingWA ? 'Menyiapkan PDF...' : 'Kirim WhatsApp', ikon: WhatsAppIcon, onClick: handleShareWhatsApp, disabled: isSharingWA },
+                        { label: 'Cetak Berita Acara', ikon: Printer, onClick: handlePrint },
+                        { label: 'Excel', ikon: FileSpreadsheet, onClick: handleExportExcel },
+                    ]}
+                />
             </div>
 
             {/* Active Period Notification Bar */}
-            <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl p-3 flex flex-wrap justify-between items-center gap-3 print:hidden shadow-2xs">
-                <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-amber-200/70 text-amber-900 rounded-xl">
+            <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl px-3 py-2.5 md:p-3 flex flex-wrap justify-between items-center gap-x-3 gap-y-1.5 print:hidden shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="hidden md:block p-2 bg-amber-200/70 text-amber-900 rounded-xl">
                         <Clock size={16} />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <span className="text-xs font-black text-amber-950 uppercase tracking-wider">{periodRange.title}</span>
-                            <span className="bg-amber-600 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                            <span className="text-[11px] md:text-xs font-black text-amber-950 uppercase tracking-wider truncate">{periodRange.title}</span>
+                            <span className="hidden md:inline bg-amber-600 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
                                 {periodRange.shortLabel}
                             </span>
                         </div>
-                        <p className="text-xs text-amber-800/90 mt-0.5">
+                        <p className="hidden md:block text-xs text-amber-800/90 mt-0.5">
                             Rentang waktu resmi: <strong>{periodRange.label}</strong> ({dailyMetrics.totalDays} hari siklus pembukuan)
+                        </p>
+                        <p className="md:hidden text-[11px] text-amber-800/90 mt-0.5 font-mono">
+                            {periodRange.shortLabel} · {dailyMetrics.totalDays} hari
                         </p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-4 text-xs font-mono">
+                <div className="flex items-center gap-3 md:gap-4 text-xs font-mono">
                     <div className="text-right">
-                        <span className="text-slate-500 block text-[10px]">Total Transaksi</span>
-                        <strong className="text-slate-800 text-sm">{salesMetrics.totalTransactionsCount} Trx</strong>
+                        <span className="text-slate-500 block text-[10px]">Transaksi</span>
+                        <strong className="text-slate-800 text-xs md:text-sm">{formatNumber(salesMetrics.totalTransactionsCount)} Trx</strong>
                     </div>
                     <div className="h-6 w-px bg-amber-300"></div>
                     <div className="text-right">
-                        <span className="text-slate-500 block text-[10px]">Hari Aktif Penjualan</span>
-                        <strong className="text-amber-900 text-sm">{dailyMetrics.activeDaysCount} Hari</strong>
+                        <span className="text-slate-500 block text-[10px]">Hari Aktif</span>
+                        <strong className="text-amber-900 text-xs md:text-sm">{dailyMetrics.activeDaysCount} Hari</strong>
                     </div>
                 </div>
             </div>
 
             {/* Executive KPI Metric Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 print:hidden">
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                    <div>
-                        <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Pemasukan (Omzet)</p>
-                        <h3 className="text-lg font-black text-slate-900 mt-1 font-mono">{formatIDR(salesMetrics.grossSales)}</h3>
+            {/* HP: Laba Bersih selebar layar di atas, empat angka lain 2×2. */}
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 md:gap-3 print:hidden">
+                <div className="bg-white p-3 md:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between min-w-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider leading-tight">Pemasukan<span className="hidden md:inline"> (Omzet)</span></p>
+                        <h3 className="text-sm md:text-lg font-black text-slate-900 mt-1 font-mono truncate">{formatIDR(salesMetrics.grossSales)}</h3>
                         <p className="text-[10px] text-slate-400 mt-0.5">Tunai: {formatIDR(salesMetrics.cashSales)}</p>
                     </div>
                     <div className="max-md:hidden p-2.5 bg-blue-50 text-blue-600 rounded-xl shrink-0">
@@ -1923,15 +1875,15 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                     </div>
                 </div>
 
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                    <div>
+                <div className="bg-white p-3 md:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between min-w-0">
+                    <div className="min-w-0">
                         <div className="flex items-center gap-1">
                             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Laba Kotor</p>
                             <span className="bg-emerald-100 text-emerald-800 text-[9px] font-mono font-bold px-1 rounded">
-                                {grossProfitMargin.toFixed(1)}%
+                                {formatNumber(grossProfitMargin, 1)}%
                             </span>
                         </div>
-                        <h3 className="text-lg font-black text-emerald-600 mt-1 font-mono">{formatIDR(grossProfit)}</h3>
+                        <h3 className="text-sm md:text-lg font-black text-emerald-600 mt-1 font-mono truncate">{formatIDR(grossProfit)}</h3>
                         <p className="text-[10px] text-slate-400 mt-0.5">HPP: {formatIDR(totalCOGS)}</p>
                     </div>
                     <div className="max-md:hidden p-2.5 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
@@ -1939,34 +1891,34 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                     </div>
                 </div>
 
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                    <div>
+                <div className="bg-white p-3 md:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between min-w-0">
+                    <div className="min-w-0">
                         <div className="flex items-center justify-between">
-                            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Pengeluaran (Opex)</p>
+                            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider leading-tight">Pengeluaran<span className="hidden md:inline"> (Opex)</span></p>
                             <button
                                 onClick={handleOpenExpenseModal}
-                                className="text-[10px] text-rose-600 hover:text-rose-800 font-bold flex items-center gap-0.5 ml-1"
+                                className="hidden md:flex text-[10px] text-rose-600 hover:text-rose-800 font-bold items-center gap-0.5 ml-1"
                             >
                                 <Plus size={12} /> Input
                             </button>
                         </div>
-                        <h3 className="text-lg font-black text-rose-600 mt-1 font-mono">{formatIDR(expenseBreakdown.totalOperatingExpenses)}</h3>
-                        <p className="text-[10px] text-slate-400 mt-0.5">Rasio: {((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%</p>
+                        <h3 className="text-sm md:text-lg font-black text-rose-600 mt-1 font-mono truncate">{formatIDR(expenseBreakdown.totalOperatingExpenses)}</h3>
+                        <p className="text-[10px] text-slate-400 mt-0.5">Rasio: {formatNumber(((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100), 1)}%</p>
                     </div>
                     <div className="max-md:hidden p-2.5 bg-rose-50 text-rose-600 rounded-xl shrink-0">
                         <TrendingDown size={20} />
                     </div>
                 </div>
 
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-                    <div>
+                <div className="bg-white p-3 md:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between min-w-0">
+                    <div className="min-w-0">
                         <div className="flex items-center gap-1">
-                            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Piutang Toko</p>
+                            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider leading-tight">Piutang<span className="hidden md:inline"> Toko</span></p>
                             <span className="bg-amber-100 text-amber-800 text-[9px] font-mono font-bold px-1 rounded">
                                 {receivablesData.debtCount} Trx
                             </span>
                         </div>
-                        <h3 className="text-lg font-black text-amber-700 mt-1 font-mono">{formatIDR(receivablesData.totalAllActiveDebtRemaining)}</h3>
+                        <h3 className="text-sm md:text-lg font-black text-amber-700 mt-1 font-mono truncate">{formatIDR(receivablesData.totalAllActiveDebtRemaining)}</h3>
                         <p className="text-[10px] text-slate-400 mt-0.5">Lunas Diterima: {formatIDR(receivablesData.totalRepaymentsReceived)}</p>
                     </div>
                     <div className="max-md:hidden p-2.5 bg-amber-50 text-amber-700 rounded-xl shrink-0">
@@ -1974,18 +1926,18 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                     </div>
                 </div>
 
-                <div className="bg-gradient-to-br from-amber-800 to-amber-950 p-3.5 rounded-2xl border border-amber-700 shadow-md text-white flex items-center justify-between">
-                    <div>
+                <div className="col-span-2 lg:col-span-1 order-first lg:order-none bg-gradient-to-br from-amber-800 to-amber-950 p-3 md:p-3.5 rounded-2xl border border-amber-700 shadow-md text-white flex items-center justify-between min-w-0">
+                    <div className="min-w-0">
                         <div className="flex items-center gap-1 text-amber-200">
                             <p className="text-[10px] font-extrabold uppercase tracking-wider">Laba Bersih Netto</p>
                             <span className="bg-white/20 text-white text-[9px] font-mono font-bold px-1 rounded">
-                                {netProfitMargin.toFixed(1)}%
+                                {formatNumber(netProfitMargin, 1)}%
                             </span>
                         </div>
                         <h3 className="text-xl font-black mt-1 font-mono text-white">{formatIDR(netProfit)}</h3>
                         <p className="text-[10px] text-amber-200 mt-0.5">Setoran Kasir: {formatIDR(physicalCashSettlement.nettoCash)}</p>
                     </div>
-                    <div className="p-2.5 bg-white/15 rounded-xl shrink-0 text-white">
+                    <div className="p-2 md:p-2.5 bg-white/15 rounded-xl shrink-0 text-white">
                         <PiggyBank size={22} />
                     </div>
                 </div>
@@ -1993,47 +1945,49 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
 
             {/* Navigation Tabs */}
             <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden print:border-none print:shadow-none">
-                <div className="p-2 bg-slate-100/90 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2 print:hidden">
-                    <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                <div className="p-1.5 md:p-2 bg-slate-100/90 border-b border-slate-200 flex flex-wrap justify-between items-center gap-2 print:hidden">
+                    {/* HP: enam tab dalam SATU baris yang bisa digeser, label pendek.
+                        Dulu turun enam baris dan memakan setengah layar. */}
+                    <div role="tablist" className="flex flex-nowrap md:flex-wrap items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs overflow-x-auto scrollbar-hide max-w-full">
                         <button
                             type="button"
-                            onClick={() => setActiveTab('berita_acara')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'berita_acara'
+                            onClick={(e) => { setActiveTab('berita_acara'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'berita_acara'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <FileText size={14} />
-                            1. Dokumen Berita Acara
+                            <span className="md:hidden">Berita Acara</span><span className="hidden md:inline">1. Dokumen Berita Acara</span>
                         </button>
                         <button
                             type="button"
-                            onClick={() => setActiveTab('income_statement')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'income_statement'
+                            onClick={(e) => { setActiveTab('income_statement'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'income_statement'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <Calculator size={14} />
-                            2. Laba Rugi (Income Statement)
+                            <span className="md:hidden">Laba Rugi</span><span className="hidden md:inline">2. Laba Rugi (Income Statement)</span>
                         </button>
                         <button
                             type="button"
-                            onClick={() => setActiveTab('category_breakdown')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'category_breakdown'
+                            onClick={(e) => { setActiveTab('category_breakdown'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'category_breakdown'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <Tag size={14} />
-                            3. Pendapatan Unit Usaha
+                            <span className="md:hidden">Unit Usaha</span><span className="hidden md:inline">3. Pendapatan Unit Usaha</span>
                         </button>
                         <button
                             type="button"
-                            onClick={() => setActiveTab('receivables')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'receivables'
+                            onClick={(e) => { setActiveTab('receivables'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'receivables'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <CreditCard size={14} />
-                            4. Rekap Piutang Pelanggan (BON)
+                            <span className="md:hidden">Piutang</span><span className="hidden md:inline">4. Rekap Piutang Pelanggan (BON)</span>
                             {receivablesData.debtCount > 0 && (
                                 <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${activeTab === 'receivables' ? 'bg-white/30 text-white' : 'bg-amber-100 text-amber-800 border border-amber-300'}`}>
                                     {receivablesData.debtCount}
@@ -2042,27 +1996,27 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                         </button>
                         <button
                             type="button"
-                            onClick={() => setActiveTab('cash_flow')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'cash_flow'
+                            onClick={(e) => { setActiveTab('cash_flow'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'cash_flow'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <Wallet size={14} />
-                            5. Rincian Arus Kas & Biaya
+                            <span className="md:hidden">Arus Kas</span><span className="hidden md:inline">5. Rincian Arus Kas & Biaya</span>
                         </button>
                         <button
                             type="button"
-                            onClick={() => setActiveTab('daily_trend')}
-                            className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'daily_trend'
+                            onClick={(e) => { setActiveTab('daily_trend'); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }}
+                            className={`shrink-0 whitespace-nowrap px-2.5 md:px-3 py-1.5 text-xs font-black rounded-lg transition-all flex items-center gap-1.5 ${activeTab === 'daily_trend'
                                 ? 'bg-amber-800 text-white shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}
                         >
                             <CalendarDays size={14} />
-                            6. Rekap Kalender Harian
+                            <span className="md:hidden">Harian</span><span className="hidden md:inline">6. Rekap Kalender Harian</span>
                         </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="hidden md:flex items-center gap-2">
                         <button
                             onClick={handleOpenExpenseModal}
                             className="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1"
@@ -2080,9 +2034,31 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                 {/* ======================================================== */}
                 {(activeTab === 'berita_acara' || typeof window !== 'undefined') && (
                     <div className={`p-2 sm:p-5 ${activeTab !== 'berita_acara' ? 'hidden print:block' : ''}`}>
+                        {/* HP: dokumen A4 dilipat. Angka utamanya sudah ada di kartu ringkasan di atas. */}
+                        <div className="md:hidden print:hidden space-y-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setDokumenHpTerbuka(v => !v)}
+                                aria-expanded={dokumenHpTerbuka}
+                                className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3.5 shadow-sm"
+                                style={{ minHeight: 'var(--tinggi-sentuh)' }}
+                            >
+                                <span className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                                    <FileText size={15} className="text-amber-700" />
+                                    Lihat Dokumen Berita Acara (A4)
+                                </span>
+                                <span className="text-[11px] font-semibold text-amber-700">{dokumenHpTerbuka ? 'Tutup ▴' : 'Buka ▾'}</span>
+                            </button>
+                            {dokumenHpTerbuka && (
+                                <p className="teks-keterangan px-1">Geser ke samping untuk melihat seluruh lembar.</p>
+                            )}
+                        </div>
+                        <div className={dokumenHpTerbuka
+                            ? 'max-md:mt-2 max-md:overflow-x-auto max-md:-mx-2 max-md:px-2 touch-scroll print:overflow-visible print:m-0 print:p-0'
+                            : 'max-md:absolute max-md:-left-[9999px] max-md:top-0 max-md:pointer-events-none print:static print:left-auto print:pointer-events-auto'}>
                         <div
                             id="printable-berita-acara-document"
-                            className="bg-white p-3 sm:p-5 border border-slate-200 print:border-none rounded-xl shadow-xs print:shadow-none space-y-2.5 print:space-y-1.5 text-[11px] print:text-[7pt]"
+                            className="bg-white p-3 sm:p-5 border border-slate-200 print:border-none rounded-xl shadow-xs print:shadow-none space-y-2.5 print:space-y-1.5 text-[11px] print:text-[7pt] max-md:w-[210mm] max-md:max-w-none print:w-auto"
                         >
                             {/* Kop Surat Berita Acara Resmi */}
                             <div className="border-b-2 border-[#3b1604] pb-1.5 mb-1.5 print:pb-1 print:mb-1">
@@ -2407,6 +2383,16 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                 <td className="text-right font-mono text-red-700 font-black">{formatIDR(expenseBreakdown.totalOperatingExpenses)}</td>
                                                 <td className="print:hidden"></td>
                                             </tr>
+                                            {/* Kas keluar yang BUKAN beban. Tetap ditampilkan — kalau
+                                                tidak, baris retur dan pembayaran supplier akan hilang
+                                                begitu saja dari daftar pengeluaran tanpa penjelasan. */}
+                                            {expenseBreakdown.bukanBebanList.map(x => (
+                                                <tr key={x.jenis} className="text-slate-500 italic">
+                                                    <td colSpan={2} className="text-right">{x.label}</td>
+                                                    <td className="text-right font-mono">{formatIDR(x.amount)}</td>
+                                                    <td className="print:hidden"></td>
+                                                </tr>
+                                            ))}
                                         </tbody>
                                     </table>
 
@@ -2466,6 +2452,22 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                     <td className="text-slate-700">Total Pemasukan Bruto (Omzet)</td>
                                                     <td className="text-right font-mono font-black text-slate-900">{formatIDR(salesMetrics.grossSales)}</td>
                                                 </tr>
+                                                {/* Diskon, retur, dan pendapatan lain ditampilkan supaya
+                                                    baris-baris ini benar-benar MENJUMLAH ke Keuntungan
+                                                    Bersih. Dulu tidak — siapa pun yang menghitung ulang
+                                                    cetakan ini dengan kalkulator mendapat angka lain. */}
+                                                {salesMetrics.discountAmount > 0 && (
+                                                    <tr>
+                                                        <td className="text-slate-700">Diskon Penjualan</td>
+                                                        <td className="text-right font-mono font-bold text-red-600">- {formatIDR(salesMetrics.discountAmount)}</td>
+                                                    </tr>
+                                                )}
+                                                {salesMetrics.returnsAmount > 0 && (
+                                                    <tr>
+                                                        <td className="text-slate-700">Retur Penjualan</td>
+                                                        <td className="text-right font-mono font-bold text-red-600">- {formatIDR(salesMetrics.returnsAmount)}</td>
+                                                    </tr>
+                                                )}
                                                 <tr>
                                                     <td className="text-slate-700">Total Modal Pokok (HPP)</td>
                                                     <td className="text-right font-mono font-bold text-red-600">- {formatIDR(totalCOGS)}</td>
@@ -2474,6 +2476,12 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                     <td className="text-slate-700">Total Pengeluaran Operasional (V)</td>
                                                     <td className="text-right font-mono font-bold text-red-600">- {formatIDR(expenseBreakdown.totalOperatingExpenses)}</td>
                                                 </tr>
+                                                {nonOperatingMetrics.otherIncome > 0 && (
+                                                    <tr>
+                                                        <td className="text-slate-700">Pendapatan Lain</td>
+                                                        <td className="text-right font-mono font-bold text-emerald-700">+ {formatIDR(nonOperatingMetrics.otherIncome)}</td>
+                                                    </tr>
+                                                )}
                                                 <tr className="bg-[#dcfce7] font-black text-emerald-950 ba-highlight-green border-t border-slate-300">
                                                     <td className="uppercase">KEUNTUNGAN BERSIH (NETTO)</td>
                                                     <td className="text-right font-mono text-emerald-800 font-black">{formatIDR(netProfit)}</td>
@@ -2575,6 +2583,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                 </div>
                             </div>
                         </div>
+                        </div>
                     </div>
                 )}
 
@@ -2608,14 +2617,14 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                         <tr>
                                             <td className="p-3 pl-6 text-slate-700">(-) Retur Penjualan (Sales Returns)</td>
                                             <td className="p-3 text-right font-mono font-bold text-rose-600">-{formatIDR(salesMetrics.returnsAmount)}</td>
-                                            <td className="p-3 text-right font-mono text-rose-600">-{((salesMetrics.returnsAmount / (salesMetrics.grossSales || 1)) * 100).toFixed(1)}%</td>
+                                            <td className="p-3 text-right font-mono text-rose-600">-{formatNumber(((salesMetrics.returnsAmount / (salesMetrics.grossSales || 1)) * 100), 1)}%</td>
                                         </tr>
                                     )}
                                     {salesMetrics.discountAmount > 0 && (
                                         <tr>
                                             <td className="p-3 pl-6 text-slate-700">(-) Potongan & Diskon Penjualan (Discounts)</td>
                                             <td className="p-3 text-right font-mono font-bold text-rose-600">-{formatIDR(salesMetrics.discountAmount)}</td>
-                                            <td className="p-3 text-right font-mono text-rose-600">-{((salesMetrics.discountAmount / (salesMetrics.grossSales || 1)) * 100).toFixed(1)}%</td>
+                                            <td className="p-3 text-right font-mono text-rose-600">-{formatNumber(((salesMetrics.discountAmount / (salesMetrics.grossSales || 1)) * 100), 1)}%</td>
                                         </tr>
                                     )}
                                     <tr className="bg-blue-50/70 font-black text-slate-900 border-t border-blue-200">
@@ -2633,7 +2642,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     <tr>
                                         <td className="p-3 pl-6 text-slate-700">Modal Pokok Barang Terjual (HPP Produk)</td>
                                         <td className="p-3 text-right font-mono font-bold text-slate-800">{formatIDR(salesMetrics.totalHppCost)}</td>
-                                        <td className="p-3 text-right font-mono text-slate-500">{((salesMetrics.totalHppCost / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%</td>
+                                        <td className="p-3 text-right font-mono text-slate-500">{formatNumber(((salesMetrics.totalHppCost / (salesMetrics.netSales || 1)) * 100), 1)}%</td>
                                     </tr>
                                     {stockAdjustmentMetrics.netInventoryAdjustment !== 0 && (
                                         <tr>
@@ -2645,20 +2654,20 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                             <td className={`p-3 text-right font-mono font-bold ${stockAdjustmentMetrics.netInventoryAdjustment > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                                                 {stockAdjustmentMetrics.netInventoryAdjustment > 0 ? `+${formatIDR(stockAdjustmentMetrics.netInventoryAdjustment)}` : formatIDR(stockAdjustmentMetrics.netInventoryAdjustment)}
                                             </td>
-                                            <td className="p-3 text-right font-mono text-slate-500">{((Math.abs(stockAdjustmentMetrics.netInventoryAdjustment) / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%</td>
+                                            <td className="p-3 text-right font-mono text-slate-500">{formatNumber(((Math.abs(stockAdjustmentMetrics.netInventoryAdjustment) / (salesMetrics.netSales || 1)) * 100), 1)}%</td>
                                         </tr>
                                     )}
                                     <tr className="bg-rose-50/70 font-black text-rose-950 border-t border-rose-200">
                                         <td className="p-3 pl-6">TOTAL HARGA POKOK PENJUALAN (COGS)</td>
                                         <td className="p-3 text-right font-mono text-rose-700 font-bold">{formatIDR(totalCOGS)}</td>
-                                        <td className="p-3 text-right font-mono text-rose-700">{((totalCOGS / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%</td>
+                                        <td className="p-3 text-right font-mono text-rose-700">{formatNumber(((totalCOGS / (salesMetrics.netSales || 1)) * 100), 1)}%</td>
                                     </tr>
 
                                     {/* SECTION III: LABA KOTOR */}
                                     <tr className="bg-emerald-100 font-black text-emerald-950 border-y-2 border-emerald-300 text-sm">
                                         <td className="p-3.5">III. LABA KOTOR (GROSS PROFIT)</td>
                                         <td className="p-3.5 text-right font-mono text-emerald-800">{formatIDR(grossProfit)}</td>
-                                        <td className="p-3.5 text-right font-mono text-emerald-800">{grossProfitMargin.toFixed(1)}%</td>
+                                        <td className="p-3.5 text-right font-mono text-emerald-800">{formatNumber(grossProfitMargin, 1)}%</td>
                                     </tr>
 
                                     {/* SECTION IV: BEBAN OPERASIONAL */}
@@ -2679,7 +2688,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                 <td className="p-2.5 pl-6 text-slate-700">{exp.name}</td>
                                                 <td className="p-2.5 text-right font-mono text-slate-800">{formatIDR(exp.amount)}</td>
                                                 <td className="p-2.5 text-right font-mono text-slate-500">
-                                                    {((exp.amount / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%
+                                                    {formatNumber(((exp.amount / (salesMetrics.netSales || 1)) * 100), 1)}%
                                                 </td>
                                             </tr>
                                         ))
@@ -2687,8 +2696,22 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     <tr className="bg-rose-50/70 font-black text-rose-950 border-t border-rose-200">
                                         <td className="p-3 pl-6">TOTAL BEBAN OPERASIONAL (TOTAL OPEX)</td>
                                         <td className="p-3 text-right font-mono text-rose-700 font-bold">{formatIDR(expenseBreakdown.totalOperatingExpenses)}</td>
-                                        <td className="p-3 text-right font-mono text-rose-700">{((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100).toFixed(1)}%</td>
+                                        <td className="p-3 text-right font-mono text-rose-700">{formatNumber(((expenseBreakdown.totalOperatingExpenses / (salesMetrics.netSales || 1)) * 100), 1)}%</td>
                                     </tr>
+                                    {expenseBreakdown.bukanBebanList.map(x => (
+                                        <tr key={x.jenis} className="text-slate-500 italic text-xs">
+                                            <td className="p-2 pl-10">Tidak mengurangi laba: {x.label}</td>
+                                            <td className="p-2 text-right font-mono">{formatIDR(x.amount)}</td>
+                                            <td className="p-2"></td>
+                                        </tr>
+                                    ))}
+                                    {nonOperatingMetrics.modalMasuk > 0 && (
+                                        <tr className="text-slate-500 italic text-xs">
+                                            <td className="p-2 pl-10">Tidak menambah laba: modal / pinjaman masuk</td>
+                                            <td className="p-2 text-right font-mono">{formatIDR(nonOperatingMetrics.modalMasuk)}</td>
+                                            <td className="p-2"></td>
+                                        </tr>
+                                    )}
 
                                     {/* SECTION V: LABA OPERASIONAL */}
                                     <tr className="bg-amber-100 font-black text-amber-950 border-y border-amber-300">
@@ -2696,7 +2719,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                         <td className={`p-3 text-right font-mono font-bold ${operatingProfit >= 0 ? 'text-amber-900' : 'text-rose-700'}`}>
                                             {formatIDR(operatingProfit)}
                                         </td>
-                                        <td className="p-3 text-right font-mono text-amber-900">{operatingProfitMargin.toFixed(1)}%</td>
+                                        <td className="p-3 text-right font-mono text-amber-900">{formatNumber(operatingProfitMargin, 1)}%</td>
                                     </tr>
 
                                     {/* SECTION VI: NON OPERASIONAL */}
@@ -2722,7 +2745,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     <tr className="bg-gradient-to-r from-amber-700 to-amber-900 text-white font-black text-sm border-t-2 border-amber-950">
                                         <td className="p-4 uppercase tracking-wide">VII. LABA BERSIH PERIODE (NET PROFIT / INCOME)</td>
                                         <td className="p-4 text-right font-mono text-white text-base">{formatIDR(netProfit)}</td>
-                                        <td className="p-4 text-right font-mono text-white text-base">{netProfitMargin.toFixed(1)}%</td>
+                                        <td className="p-4 text-right font-mono text-white text-base">{formatNumber(netProfitMargin, 1)}%</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -2784,7 +2807,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                     <td className="p-3 text-center font-mono">
                                                         {totalRevenue > 0 ? (
                                                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${margin >= 30 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
-                                                                {margin.toFixed(1)}%
+                                                                {formatNumber(margin, 1)}%
                                                             </span>
                                                         ) : '-'}
                                                     </td>
@@ -2802,103 +2825,103 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                 {/* TAB 4: REKAPITULASI PIUTANG & PELANGGAN (BON) */}
                 {/* ======================================================== */}
                 {activeTab === 'receivables' && (
-                    <div className="p-4 sm:p-6 space-y-3 md:space-y-6">
+                    <div className="p-2.5 sm:p-6 space-y-3 md:space-y-6">
                         {/* KPI Cards */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                            <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-4 rounded-2xl border border-amber-200 flex items-center gap-3 shadow-2xs">
-                                <div className="p-3 bg-amber-200/80 text-amber-900 rounded-xl">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3.5">
+                            <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-amber-200 flex items-center gap-3 shadow-2xs min-w-0">
+                                <div className="hidden md:block p-3 bg-amber-200/80 text-amber-900 rounded-xl shrink-0">
                                     <CreditCard size={22} />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-bold text-slate-500 uppercase">Piutang Baru Terbit</p>
-                                    <h4 className="text-lg font-black text-amber-950 font-mono mt-0.5">
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Piutang Baru</span><span className="hidden md:inline">Piutang Baru Terbit</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-amber-950 font-mono mt-0.5 truncate">
                                         {formatIDR(receivablesData.totalNewDebtIssued)}
                                     </h4>
-                                    <span className="text-[10px] text-amber-800">{receivablesData.periodDebtTransactions.length} transaksi di periode ini</span>
+                                    <span className="block text-[10px] text-amber-800 truncate">{receivablesData.periodDebtTransactions.length} transaksi<span className="hidden md:inline"> di periode ini</span></span>
                                 </div>
                             </div>
 
-                            <div className="bg-gradient-to-br from-emerald-50 to-teal-50 p-4 rounded-2xl border border-emerald-200 flex items-center gap-3 shadow-2xs">
-                                <div className="p-3 bg-emerald-200/80 text-emerald-900 rounded-xl">
+                            <div className="bg-gradient-to-br from-emerald-50 to-teal-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-emerald-200 flex items-center gap-3 shadow-2xs min-w-0">
+                                <div className="hidden md:block p-3 bg-emerald-200/80 text-emerald-900 rounded-xl shrink-0">
                                     <CheckCircle2 size={22} />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-bold text-slate-500 uppercase">Pelunasan Masuk</p>
-                                    <h4 className="text-lg font-black text-emerald-900 font-mono mt-0.5">
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold text-slate-500 uppercase truncate">Pelunasan Masuk</p>
+                                    <h4 className="text-sm md:text-lg font-black text-emerald-900 font-mono mt-0.5 truncate">
                                         {formatIDR(receivablesData.totalRepaymentsReceived)}
                                     </h4>
-                                    <span className="text-[10px] text-emerald-800">{receivablesData.periodRepaymentList.length} kali pembayaran</span>
+                                    <span className="block text-[10px] text-emerald-800 truncate">{receivablesData.periodRepaymentList.length} kali pembayaran</span>
                                 </div>
                             </div>
 
-                            <div className="bg-gradient-to-br from-rose-50 to-pink-50 p-4 rounded-2xl border border-rose-200 flex items-center gap-3 shadow-2xs">
-                                <div className="p-3 bg-rose-200/80 text-rose-900 rounded-xl">
+                            <div className="bg-gradient-to-br from-rose-50 to-pink-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-rose-200 flex items-center gap-3 shadow-2xs min-w-0">
+                                <div className="hidden md:block p-3 bg-rose-200/80 text-rose-900 rounded-xl shrink-0">
                                     <AlertCircle size={22} />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-bold text-slate-500 uppercase">Total Piutang Berjalan Toko</p>
-                                    <h4 className="text-lg font-black text-rose-900 font-mono mt-0.5">
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Piutang Berjalan</span><span className="hidden md:inline">Total Piutang Berjalan Toko</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-rose-900 font-mono mt-0.5 truncate">
                                         {formatIDR(receivablesData.totalAllActiveDebtRemaining)}
                                     </h4>
-                                    <span className="text-[10px] text-rose-800">{receivablesData.allActiveDebts.length} transaksi total aktif</span>
+                                    <span className="block text-[10px] text-rose-800 truncate">{receivablesData.allActiveDebts.length} transaksi<span className="hidden md:inline"> total aktif</span></span>
                                 </div>
                             </div>
 
-                            <div className="bg-gradient-to-br from-indigo-50 to-blue-50 p-4 rounded-2xl border border-indigo-200 flex items-center gap-3 shadow-2xs">
-                                <div className="p-3 bg-indigo-200/80 text-indigo-900 rounded-xl">
+                            <div className="bg-gradient-to-br from-indigo-50 to-blue-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-indigo-200 flex items-center gap-3 shadow-2xs min-w-0">
+                                <div className="hidden md:block p-3 bg-indigo-200/80 text-indigo-900 rounded-xl shrink-0">
                                     <Users size={22} />
                                 </div>
-                                <div>
-                                    <p className="text-[10px] font-bold text-slate-500 uppercase">Pelanggan Penunggak</p>
-                                    <h4 className="text-lg font-black text-indigo-950 font-mono mt-0.5">
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Penunggak</span><span className="hidden md:inline">Pelanggan Penunggak</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-indigo-950 font-mono mt-0.5 truncate">
                                         {receivablesData.customerLedger.length} Orang
                                     </h4>
-                                    <span className="text-[10px] text-indigo-800">Buku pembantu piutang</span>
+                                    <span className="block text-[10px] text-indigo-800 truncate">Buku pembantu<span className="hidden md:inline"> piutang</span></span>
                                 </div>
                             </div>
                         </div>
 
                         {/* View Mode Toggle & Search Toolbar */}
-                        <div className="flex flex-wrap justify-between items-center gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200">
-                            <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                        <div className="flex flex-col md:flex-row md:flex-wrap justify-between md:items-center gap-2 md:gap-3 md:bg-slate-50 md:p-3 md:rounded-2xl md:border md:border-slate-200">
+                            <div role="tablist" className="flex flex-nowrap md:flex-wrap items-center gap-1 md:gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs overflow-x-auto scrollbar-hide">
                                 <button
                                     type="button"
                                     onClick={() => setReceivablesViewMode('all_active')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'all_active' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'all_active' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
                                 >
-                                    Semua Piutang Aktif Toko ({receivablesData.allActiveDebts.length})
+                                    <span className="md:hidden">Aktif</span><span className="hidden md:inline">Semua Piutang Aktif Toko</span> ({receivablesData.allActiveDebts.length})
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setReceivablesViewMode('period_new')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'period_new' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'period_new' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
                                 >
-                                    Piutang Baru Periode Ini ({receivablesData.periodDebtTransactions.length})
+                                    <span className="md:hidden">Baru</span><span className="hidden md:inline">Piutang Baru Periode Ini</span> ({receivablesData.periodDebtTransactions.length})
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setReceivablesViewMode('repayments')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'repayments' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'repayments' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
                                 >
-                                    Riwayat Pelunasan Masuk ({receivablesData.periodRepaymentList.length})
+                                    <span className="md:hidden">Pelunasan</span><span className="hidden md:inline">Riwayat Pelunasan Masuk</span> ({receivablesData.periodRepaymentList.length})
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setReceivablesViewMode('ledger')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'ledger' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${receivablesViewMode === 'ledger' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}
                                 >
-                                    Buku Besar Pelanggan ({receivablesData.customerLedger.length})
+                                    <span className="md:hidden">Buku Besar</span><span className="hidden md:inline">Buku Besar Pelanggan</span> ({receivablesData.customerLedger.length})
                                 </button>
                             </div>
 
-                            <div className="relative min-w-[240px]">
+                            <div className="relative w-full md:w-auto md:min-w-[240px]">
                                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                                 <input
                                     type="text"
-                                    placeholder="Cari faktur / nama pelanggan..."
+                                    placeholder="Cari faktur / nama pelanggan…"
                                     value={receivablesSearch}
                                     onChange={e => setReceivablesSearch(e.target.value)}
-                                    className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-amber-700 shadow-2xs"
+                                    className="w-full pl-9 pr-3 py-2 md:py-1.5 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-amber-700 shadow-2xs"
                                 />
                             </div>
                         </div>
@@ -2906,15 +2929,51 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                         {/* MODE 1 & 2: TRANSACTION TABLES */}
                         {(receivablesViewMode === 'all_active' || receivablesViewMode === 'period_new') && (
                             <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                                <div className="p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center">
+                                <div className="p-2.5 md:p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center">
                                     <span className="flex items-center gap-2">
                                         <Receipt size={16} className="text-amber-700" />
-                                        {receivablesViewMode === 'all_active'
+                                        <span className="md:hidden">{receivablesViewMode === 'all_active' ? 'Piutang Belum Lunas' : `Piutang Baru · ${periodRange.shortLabel}`}</span>
+                                        <span className="hidden md:inline">{receivablesViewMode === 'all_active'
                                             ? 'Daftar Seluruh Piutang Pelanggan Toko Belum Lunas (Outstanding)'
-                                            : `Daftar Piutang (BON) Periode Tutup Buku ${periodRange.shortLabel}`}
+                                            : `Daftar Piutang (BON) Periode Tutup Buku ${periodRange.shortLabel}`}</span>
                                     </span>
                                 </div>
-                                <div className="overflow-x-auto">
+                                <ul className="md:hidden divide-y divide-slate-100">
+                                    {(() => {
+                                        const q = receivablesSearch.toLowerCase();
+                                        const list = (receivablesViewMode === 'all_active' ? receivablesData.allActiveDebts : receivablesData.periodDebtTransactions)
+                                            .filter(d => !q || d.customerName.toLowerCase().includes(q) || d.invoiceNumber.toLowerCase().includes(q));
+                                        if (list.length === 0) {
+                                            return <li className="p-6 text-center text-xs text-slate-400 italic">Tidak ada piutang yang sesuai.</li>;
+                                        }
+                                        return list.map(dt => (
+                                            <li key={dt.id} className="p-2.5 space-y-1">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <p className="text-xs font-extrabold text-slate-900 truncate">{dt.customerName}</p>
+                                                        <p className="text-[10px] text-slate-500 font-mono truncate">
+                                                            {dt.invoiceNumber} · {parseWaktuToko(dt.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })}
+                                                        </p>
+                                                    </div>
+                                                    <div className="text-right shrink-0">
+                                                        <p className="text-xs font-mono font-black text-rose-700">{formatIDR(dt.remainingDebt)}</p>
+                                                        <span className={`inline-block mt-0.5 px-1.5 py-px rounded-full text-[9px] font-extrabold border ${dt.remainingDebt === 0
+                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                            : dt.amountPaid > 0
+                                                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                                                            {dt.paymentStatus}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <p className="text-[10px] text-slate-500 font-mono">
+                                                    Total {formatIDR(dt.totalAmount)} · Dibayar <span className="text-emerald-700">{formatIDR(dt.amountPaid)}</span>
+                                                </p>
+                                            </li>
+                                        ));
+                                    })()}
+                                </ul>
+                                <div className="hidden md:block overflow-x-auto">
                                     <table className="w-full text-left text-xs border-collapse">
                                         <thead className="bg-slate-100 text-slate-600 font-extrabold uppercase tracking-wider border-b border-slate-200">
                                             <tr>
@@ -2978,13 +3037,36 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                         {/* MODE 3: REPAYMENTS HISTORY TABLE */}
                         {receivablesViewMode === 'repayments' && (
                             <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                                <div className="p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center">
+                                <div className="p-2.5 md:p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center">
                                     <span className="flex items-center gap-2">
                                         <CheckCircle2 size={16} className="text-emerald-700" />
-                                        Riwayat Pelunasan & Cicilan Piutang Diterima Periode {periodRange.shortLabel}
+                                        <span className="md:hidden">Pelunasan · {periodRange.shortLabel}</span>
+                                        <span className="hidden md:inline">Riwayat Pelunasan & Cicilan Piutang Diterima Periode {periodRange.shortLabel}</span>
                                     </span>
                                 </div>
-                                <div className="overflow-x-auto">
+                                <ul className="md:hidden divide-y divide-slate-100">
+                                    {(() => {
+                                        const q = receivablesSearch.toLowerCase();
+                                        const list = receivablesData.periodRepaymentList
+                                            .filter(r => !q || r.customerName.toLowerCase().includes(q) || r.invoiceNumber.toLowerCase().includes(q));
+                                        if (list.length === 0) {
+                                            return <li className="p-6 text-center text-xs text-slate-400 italic">Tidak ada pelunasan pada periode ini.</li>;
+                                        }
+                                        return list.map(r => (
+                                            <li key={r.id} className="p-2.5 flex items-start justify-between gap-2">
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-extrabold text-slate-900 truncate">{r.customerName}</p>
+                                                    <p className="text-[10px] text-slate-500 font-mono truncate">
+                                                        {r.invoiceNumber} · {parseWaktuToko(r.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })} · {r.method}
+                                                    </p>
+                                                    {r.note && <p className="text-[10px] text-slate-400 truncate">{r.note}</p>}
+                                                </div>
+                                                <p className="text-xs font-mono font-black text-emerald-700 shrink-0">+{formatIDR(r.amount)}</p>
+                                            </li>
+                                        ));
+                                    })()}
+                                </ul>
+                                <div className="hidden md:block overflow-x-auto">
                                     <table className="w-full text-left text-xs border-collapse">
                                         <thead className="bg-slate-100 text-slate-600 font-extrabold uppercase tracking-wider border-b border-slate-200">
                                             <tr>
@@ -3029,11 +3111,11 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
 
                         {/* MODE 4: CUSTOMER LEDGER (BUKU BESAR PELANGGAN) */}
                         {receivablesViewMode === 'ledger' && (
-                            <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 md:gap-4">
                                 {receivablesData.customerLedger
                                     .filter(c => !receivablesSearch || c.customerName.toLowerCase().includes(receivablesSearch.toLowerCase()))
                                     .map(cust => (
-                                        <div key={cust.customerName} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3 hover:border-amber-400 transition-colors">
+                                        <div key={cust.customerName} className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-2xs space-y-2 md:space-y-3 hover:border-amber-400 transition-colors min-w-0">
                                             <div className="flex justify-between items-start">
                                                 <div>
                                                     <h4 className="font-black text-slate-900 text-sm flex items-center gap-1.5">
@@ -3061,7 +3143,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                     <strong className="text-xs font-mono text-emerald-700">{formatIDR(cust.totalPaid)}</strong>
                                                 </div>
                                                 <div>
-                                                    <span className="text-[9px] text-rose-600 uppercase block font-bold">Sisa Tagihan</span>
+                                                    <span className="text-[9px] text-rose-600 uppercase block font-bold">Sisa</span>
                                                     <strong className="text-xs font-mono text-rose-700">{formatIDR(cust.remainingDebt)}</strong>
                                                 </div>
                                             </div>
@@ -3087,14 +3169,14 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                 {/* TAB 5: RINCIAN ARUS KAS & BIAYA (CASH FLOW STATEMENT) */}
                 {/* ======================================================== */}
                 {activeTab === 'cash_flow' && (
-                    <div className="p-4 sm:p-6 space-y-3 md:space-y-6">
-                        <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
-                            <div>
-                                <h3 className="text-sm font-black text-slate-900">Rincian Arus Kas & Pos Beban Operasional</h3>
-                                <p className="text-xs text-slate-500">Kelola dan input seluruh arus kas masuk serta pengeluaran biaya operasional toko</p>
+                    <div className="p-2.5 sm:p-6 space-y-3 md:space-y-6">
+                        <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 md:gap-3">
+                            <div className="min-w-0">
+                                <h3 className="teks-judul-bagian">Rincian Arus Kas & Pos Beban Operasional</h3>
+                                <p className="hidden md:block text-xs text-slate-500">Kelola dan input seluruh arus kas masuk serta pengeluaran biaya operasional toko</p>
 
                                 {/* Status jembatan otomatis dari Berita Acara */}
-                                <div className="mt-1.5 text-[11px] font-semibold flex items-center gap-1.5">
+                                <div className="mt-1.5 text-[11px] font-semibold flex flex-wrap items-center gap-1.5">
                                     {beritaAcaraPullState?.error ? (
                                         <span className="inline-flex items-center gap-1.5 text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
                                             <AlertCircle size={11} /> Pengambilan otomatis gagal — tekan &quot;Tarik ulang&quot;
@@ -3104,9 +3186,9 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                             <Loader2 size={11} className="animate-spin" /> Mengambil data Berita Acara...
                                         </span>
                                     ) : (
-                                        <span className="inline-flex items-center gap-1.5 text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                        <span className="inline-flex flex-wrap items-center gap-x-1.5 text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xl md:rounded-full">
                                             <CheckCircle2 size={11} />
-                                            Otomatis dari Berita Acara: {beritaAcaraOpexSummary.count} baris ({formatIDR(beritaAcaraOpexSummary.amount)})
+                                            <span className="md:hidden">Dari Berita Acara:</span><span className="hidden md:inline">Otomatis dari Berita Acara:</span> {beritaAcaraOpexSummary.count} baris ({formatIDR(beritaAcaraOpexSummary.amount)})
                                             {beritaAcaraPullState?.at ? ` • ${beritaAcaraPullState.at}` : ''}
                                         </span>
                                     )}
@@ -3122,67 +3204,70 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     <button
                                         onClick={handlePullBeritaAcaraExpenses}
                                         disabled={isPullingBeritaAcara}
-                                        className="px-3.5 py-2 bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+                                        className="px-3 md:px-3.5 py-1.5 md:py-2 bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
                                         title="Beban operasional sudah terambil otomatis dari Berita Acara. Tombol ini untuk memaksa pengambilan ulang."
                                     >
                                         {isPullingBeritaAcara ? (
                                             <><Loader2 size={15} className="animate-spin" /> Menarik data...</>
                                         ) : (
-                                            <><RefreshCw size={15} /> Tarik ulang dari Berita Acara</>
+                                            <><RefreshCw size={15} /> Tarik ulang<span className="hidden md:inline"> dari Berita Acara</span></>
                                         )}
                                     </button>
                                 )}
                                 <button
                                     onClick={handleOpenExpenseModal}
-                                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+                                    className="hidden md:flex px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs items-center gap-1.5"
                                 >
-                                    <PlusCircle size={15} /> + Input Pengeluaran (OPEX)
+                                    <PlusCircle size={15} /> Input Pengeluaran (OPEX)
                                 </button>
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-4">
-                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center gap-3">
-                                <div className="max-md:hidden p-3 bg-emerald-100 text-emerald-700 rounded-xl">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2 md:gap-4">
+                            <div className="bg-slate-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 flex items-center gap-3 min-w-0">
+                                <div className="max-md:hidden shrink-0 p-3 bg-emerald-100 text-emerald-700 rounded-xl">
                                     <Wallet size={20} />
                                 </div>
-                                <div>
-                                    <p className="text-[11px] font-bold text-slate-500 uppercase">Total Uang Masuk</p>
-                                    <h4 className="text-lg font-black text-emerald-700 font-mono mt-0.5">
-                                        {formatIDR(salesMetrics.netSales + nonOperatingMetrics.otherIncome)}
+                                <div className="min-w-0">
+                                    <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Uang Masuk</span><span className="hidden md:inline">Total Uang Masuk</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-emerald-700 font-mono mt-0.5 truncate">
+                                        {formatIDR(salesMetrics.netSales + nonOperatingMetrics.otherIncome + nonOperatingMetrics.modalMasuk)}
                                     </h4>
                                 </div>
                             </div>
 
-                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center gap-3">
-                                <div className="max-md:hidden p-3 bg-rose-100 text-rose-700 rounded-xl">
+                            <div className="bg-slate-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 flex items-center gap-3 min-w-0">
+                                <div className="max-md:hidden shrink-0 p-3 bg-rose-100 text-rose-700 rounded-xl">
                                     <TrendingDown size={20} />
                                 </div>
-                                <div>
-                                    <p className="text-[11px] font-bold text-slate-500 uppercase">Total Uang Keluar (Beban)</p>
-                                    <h4 className="text-lg font-black text-rose-700 font-mono mt-0.5">
-                                        {formatIDR(expenseBreakdown.totalOperatingExpenses + nonOperatingMetrics.otherExpense)}
+                                <div className="min-w-0">
+                                    <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Uang Keluar</span><span className="hidden md:inline">Total Uang Keluar</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-rose-700 font-mono mt-0.5 truncate">
+                                        {formatIDR(expenseBreakdown.totalOperatingExpenses + expenseBreakdown.totalBukanBeban)}
                                     </h4>
                                 </div>
                             </div>
 
-                            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center gap-3">
-                                <div className="max-md:hidden p-3 bg-blue-100 text-blue-700 rounded-xl">
+                            <div className="col-span-2 md:col-span-1 bg-slate-50 p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 flex items-center gap-3 min-w-0">
+                                <div className="max-md:hidden shrink-0 p-3 bg-blue-100 text-blue-700 rounded-xl">
                                     <DollarSign size={20} />
                                 </div>
-                                <div>
-                                    <p className="text-[11px] font-bold text-slate-500 uppercase">Arus Kas Bersih (Net Cash Flow)</p>
-                                    <h4 className="text-lg font-black text-blue-700 font-mono mt-0.5">
-                                        {formatIDR((salesMetrics.netSales + nonOperatingMetrics.otherIncome) - (expenseBreakdown.totalOperatingExpenses + nonOperatingMetrics.otherExpense))}
+                                <div className="min-w-0">
+                                    <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase truncate"><span className="md:hidden">Arus Kas Bersih</span><span className="hidden md:inline">Arus Kas Bersih (Net Cash Flow)</span></p>
+                                    <h4 className="text-sm md:text-lg font-black text-blue-700 font-mono mt-0.5 truncate">
+                                        {/* Arus KAS, bukan laba: modal masuk dihitung, dan refund retur,
+                                             pembayaran supplier, serta prive ikut keluar — semuanya uang
+                                             yang benar-benar berpindah. Laba ada di tab Laba Rugi. */}
+                                        {formatIDR((salesMetrics.netSales + nonOperatingMetrics.otherIncome + nonOperatingMetrics.modalMasuk) - (expenseBreakdown.totalOperatingExpenses + expenseBreakdown.totalBukanBeban))}
                                     </h4>
                                 </div>
                             </div>
                         </div>
 
                         {/* List of Recent Operational Expenses in this Period */}
-                        <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+                        <div className="border border-slate-200 rounded-2xl md:overflow-hidden shadow-2xs">
                             {suspectedDuplicateOpex.count > 0 && (
-                                <div className="p-3 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+                                <div className="first:rounded-t-2xl p-3 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
                                     <AlertCircle size={14} className="text-amber-700 flex-shrink-0 mt-px" />
                                     <span>
                                         <strong>Dugaan dobel: {suspectedDuplicateOpex.count} baris ({formatIDR(suspectedDuplicateOpex.amount)})</strong>.
@@ -3193,16 +3278,63 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                     </span>
                                 </div>
                             )}
-                            <div className="p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center">
-                                <span className="flex items-center gap-2">
-                                    <TrendingDown size={16} className="text-rose-600" />
-                                    Daftar Pengeluaran Operasional (OPEX) Periode {periodRange.shortLabel}
+                            <div className="first:rounded-t-2xl p-2.5 md:p-3.5 bg-slate-50 border-b border-slate-200 font-extrabold text-slate-800 text-xs flex justify-between items-center gap-2">
+                                <span className="flex items-center gap-2 min-w-0">
+                                    <TrendingDown size={16} className="text-rose-600 shrink-0" />
+                                    <span className="md:hidden truncate">Pengeluaran OPEX</span>
+                                    <span className="hidden md:inline">Daftar Pengeluaran Operasional (OPEX) Periode {periodRange.shortLabel}</span>
                                 </span>
-                                <span className="font-mono text-xs font-black text-rose-700">
-                                    Total: {formatIDR(expenseBreakdown.totalOperatingExpenses)}
+                                <span className="font-mono text-xs font-black text-rose-700 shrink-0">
+                                    <span className="hidden md:inline">Total: </span>{formatIDR(expenseBreakdown.totalOperatingExpenses)}
                                 </span>
                             </div>
-                            <div className="overflow-x-auto">
+                            <ul className="md:hidden divide-y divide-slate-100">
+                                {expenseBreakdown.periodExpenseList.length === 0 ? (
+                                    <li className="p-6 text-center text-xs text-slate-400 italic">
+                                        Belum ada pengeluaran di periode ini. Ketuk <strong>Input Biaya</strong> di atas untuk menambahkan.
+                                    </li>
+                                ) : (
+                                    expenseBreakdown.periodExpenseList.map(exp => {
+                                        const dariBA = isBeritaAcaraEntry(exp);
+                                        return (
+                                            <li key={exp.id} className="p-2.5 flex items-start gap-2">
+                                                <div className="min-w-0 flex-1 space-y-0.5">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <p className="text-xs font-bold text-slate-900 line-clamp-2">{exp.description}</p>
+                                                        <p className="text-xs font-mono font-black text-rose-700 shrink-0">-{formatIDR(exp.amount)}</p>
+                                                    </div>
+                                                    <p className="text-[10px] text-slate-500 truncate">
+                                                        {parseWaktuToko(exp.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })} · {exp.category} · {exp.paymentMethod || 'CASH'}
+                                                    </p>
+                                                    {(dariBA || suspectedDuplicateOpex.ids.has(exp.id)) && (
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {dariBA && (
+                                                                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-px rounded">
+                                                                    <FileText size={9} /> Berita Acara
+                                                                </span>
+                                                            )}
+                                                            {suspectedDuplicateOpex.ids.has(exp.id) && (
+                                                                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-rose-800 bg-rose-50 border border-rose-300 px-1.5 py-px rounded">
+                                                                    <AlertCircle size={9} /> Dugaan dobel
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                {!dariBA && (
+                                                    <MenuLainnya
+                                                        items={[
+                                                            { label: 'Edit', ikon: Edit3, onClick: () => handleEditExpense(exp) },
+                                                            { label: 'Hapus', ikon: Trash2, onClick: () => handleDeleteExpense(exp.id), bahaya: true },
+                                                        ]}
+                                                    />
+                                                )}
+                                            </li>
+                                        );
+                                    })
+                                )}
+                            </ul>
+                            <div className="hidden md:block overflow-x-auto">
                                 <table className="w-full text-left text-xs border-collapse">
                                     <thead className="bg-slate-100 text-slate-600 font-extrabold uppercase tracking-wider border-b border-slate-200">
                                         <tr>
@@ -3219,7 +3351,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                         {expenseBreakdown.periodExpenseList.length === 0 ? (
                                             <tr>
                                                 <td colSpan={7} className="p-8 text-center text-slate-400 italic">
-                                                    Belum ada catatan pengeluaran operasional di periode ini. Klik <strong>"+ Input Biaya (OPEX)"</strong> untuk menambahkan.
+                                                    Belum ada catatan pengeluaran operasional di periode ini. Klik <strong>&ldquo;Input Biaya&rdquo;</strong> untuk menambahkan.
                                                 </td>
                                             </tr>
                                         ) : (
@@ -3253,7 +3385,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                         </span>
                                                     </td>
                                                     <td className="p-3 text-right font-mono font-black text-rose-700">
-                                                        - {formatIDR(exp.amount)}
+                                                        -{formatIDR(exp.amount)}
                                                     </td>
                                                     <td className="p-3 text-center">
                                                         <div className="flex items-center justify-center gap-1.5">
@@ -3293,29 +3425,52 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                 {/* TAB 6: REKAPITULASI KALENDER & TREN HARIAN */}
                 {/* ======================================================== */}
                 {activeTab === 'daily_trend' && (
-                    <div className="p-4 sm:p-6 space-y-4">
+                    <div className="p-2.5 sm:p-6 space-y-3 md:space-y-4">
                         {/* Daily Highlights */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl">
-                                <span className="text-[10px] font-bold text-emerald-800 uppercase">Rata-rata Omzet / Hari</span>
-                                <p className="text-lg font-black text-emerald-950 font-mono mt-1">{formatIDR(dailyMetrics.avgDailySales)}</p>
-                                <span className="text-[10px] text-emerald-700">dari {dailyMetrics.activeDaysCount} hari aktif jualan</span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3">
+                            <div className="bg-emerald-50 border border-emerald-200 p-3 md:p-3.5 rounded-xl min-w-0">
+                                <span className="block text-[10px] font-bold text-emerald-800 uppercase truncate"><span className="md:hidden">Rata-rata / Hari</span><span className="hidden md:inline">Rata-rata Omzet / Hari</span></span>
+                                <p className="text-sm md:text-lg font-black text-emerald-950 font-mono mt-0.5 md:mt-1 truncate">{formatIDR(dailyMetrics.avgDailySales)}</p>
+                                <span className="block text-[10px] text-emerald-700 truncate"><span className="hidden md:inline">dari </span>{dailyMetrics.activeDaysCount} hari aktif<span className="hidden md:inline"> jualan</span></span>
                             </div>
-                            <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl">
-                                <span className="text-[10px] font-bold text-amber-800 uppercase">Penjualan Tertinggi (Peak Day)</span>
-                                <p className="text-lg font-black text-amber-950 font-mono mt-1">{formatIDR(dailyMetrics.bestDaySales)}</p>
-                                <span className="text-[10px] text-amber-700">{dailyMetrics.bestDayDate || '-'}</span>
+                            <div className="bg-amber-50 border border-amber-200 p-3 md:p-3.5 rounded-xl min-w-0">
+                                <span className="block text-[10px] font-bold text-amber-800 uppercase truncate"><span className="md:hidden">Hari Terlaris</span><span className="hidden md:inline">Penjualan Tertinggi (Peak Day)</span></span>
+                                <p className="text-sm md:text-lg font-black text-amber-950 font-mono mt-0.5 md:mt-1 truncate">{formatIDR(dailyMetrics.bestDaySales)}</p>
+                                <span className="block text-[10px] text-amber-700 truncate">{dailyMetrics.bestDayDate || '-'}</span>
                             </div>
-                            <div className="bg-blue-50 border border-blue-200 p-3.5 rounded-xl">
-                                <span className="text-[10px] font-bold text-blue-800 uppercase">Total Hari dalam Periode</span>
-                                <p className="text-lg font-black text-blue-950 font-mono mt-1">{dailyMetrics.totalDays} Hari</p>
-                                <span className="text-[10px] text-blue-700">{periodRange.shortLabel}</span>
+                            <div className="hidden sm:block bg-blue-50 border border-blue-200 p-3 md:p-3.5 rounded-xl min-w-0">
+                                <span className="block text-[10px] font-bold text-blue-800 uppercase truncate">Total Hari dalam Periode</span>
+                                <p className="text-sm md:text-lg font-black text-blue-950 font-mono mt-0.5 md:mt-1 truncate">{dailyMetrics.totalDays} Hari</p>
+                                <span className="block text-[10px] text-blue-700 truncate">{periodRange.shortLabel}</span>
                             </div>
                         </div>
 
                         {/* Daily Run Table */}
-                        <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                            <div className="overflow-x-auto max-h-[500px]">
+                        <div className="border border-slate-200 rounded-xl md:rounded-2xl overflow-hidden shadow-2xs">
+                            <div className="md:hidden grid grid-cols-[2.75rem_1fr_auto] gap-2 px-2.5 py-1.5 bg-slate-100 text-[10px] font-extrabold uppercase text-slate-500">
+                                <span>Tgl</span><span className="text-right">Omzet</span><span className="text-right w-24">Laba</span>
+                            </div>
+                            <ul className="md:hidden divide-y divide-slate-100 max-h-[60vh] overflow-y-auto touch-scroll">
+                                {dailyMetrics.daysArray.map(day => {
+                                    const aktif = day.totalRevenue > 0 || day.expenses > 0;
+                                    return (
+                                        <li key={day.dateStr} className={`grid grid-cols-[2.75rem_1fr_auto] gap-2 items-center px-2.5 py-1.5 ${aktif ? '' : 'opacity-40'}`}>
+                                            <div className="leading-tight">
+                                                <p className="text-xs font-mono font-black text-slate-800">{day.dateStr.split('-')[2]}</p>
+                                                <p className="text-[9px] text-slate-500 truncate">{day.dayName.slice(0, 3)}</p>
+                                            </div>
+                                            <div className="text-right min-w-0 leading-tight">
+                                                <p className="text-xs font-mono font-bold text-slate-900 truncate">{day.totalRevenue > 0 ? formatIDR(day.totalRevenue) : '-'}</p>
+                                                {day.txCount > 0 && <p className="text-[9px] text-slate-400">{day.txCount} trx</p>}
+                                            </div>
+                                            <p className={`w-24 text-right text-xs font-mono font-extrabold truncate ${day.netProfit > 0 ? 'text-emerald-700' : day.netProfit < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
+                                                {aktif ? formatIDR(day.netProfit) : '-'}
+                                            </p>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                            <div className="hidden md:block overflow-x-auto max-h-[500px]">
                                 <table className="w-full text-left text-xs border-collapse">
                                     <thead className="bg-slate-100 text-slate-600 font-extrabold uppercase tracking-wider border-b border-slate-200 sticky top-0 z-10">
                                         <tr>
@@ -3440,7 +3595,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                             const raw = e.target.value.replace(/[^0-9]/g, '');
                                             setExpenseForm(prev => ({
                                                 ...prev,
-                                                amount: raw ? new Intl.NumberFormat('id-ID').format(parseInt(raw, 10)) : ''
+                                                amount: tampilNominalInput(raw)
                                             }));
                                         }}
                                         className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base font-black font-mono text-rose-700 outline-none focus:border-rose-600 focus:bg-white transition-all"
@@ -3460,7 +3615,7 @@ _Demikian laporan rekapitulasi ini kami sampaikan, terima kasih._`;
                                                 const nextVal = currentVal + val;
                                                 setExpenseForm(prev => ({
                                                     ...prev,
-                                                    amount: new Intl.NumberFormat('id-ID').format(nextVal)
+                                                    amount: tampilNominalInput(nextVal)
                                                 }));
                                             }}
                                             className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[10px] font-bold rounded-lg transition-colors border border-slate-200"

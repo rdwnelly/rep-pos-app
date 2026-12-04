@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { ProfilToko, type StatusSimpan } from '../components/ProfilToko';
+import { periksaProfil, adaGalat, rapikanProfil, samaIsinya } from '../utils/profilToko';
+import { bacaPrinterPerangkat, simpanPrinterPerangkat, hapusPrinterPerangkat, tanpaKolomPerangkat, type PrinterPerangkat } from '../utils/printerPerangkat';
 import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { User, UserRole, StoreSettings, BankAccount, PrinterType } from '../types';
-import { Trash2, Plus, User as UserIcon, Shield, ShieldAlert, Edit2, Save, X, Store, Upload, CreditCard, Printer, AlertTriangle, Download, FileSpreadsheet, Settings as SettingsIcon, History as HistoryIcon, Palette, Bluetooth, RotateCcw } from 'lucide-react';
+import { Trash2, Plus, User as UserIcon, Shield, ShieldAlert, Edit2, Save, X, Upload, CreditCard, Printer, AlertTriangle, Download, FileSpreadsheet, Settings as SettingsIcon, History as HistoryIcon, Palette, Bluetooth, RotateCcw } from 'lucide-react';
 import { exportToCSV, compressImage, exportToExcel, parseWaktuToko } from '../utils';
 import { useTheme } from '../hooks/useTheme';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -217,7 +220,7 @@ export const Settings: React.FC = () => {
     });
 
     // Store State
-    const loadedSettings = useData(() => StorageService.getStoreSettings(), [], 'storeSettings');
+    const loadedSettings = useData(() => StorageService.getStoreSettings(), [], 'store_settings');
     const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
 
     useEffect(() => {
@@ -237,14 +240,90 @@ export const Settings: React.FC = () => {
 
     // --- STORE SETTINGS HANDLERS ---
 
-    const handleSaveStore = async () => {
+    // Status simpan ditampilkan di halaman, bukan alert() — alert bisa
+    // diblokir peramban, dan kegagalan simpan jadi tak terlihat.
+    const [terakhirDisimpan, setTerakhirDisimpan] = useState<StoreSettings | null>(null);
+    const [sedangSimpan, setSedangSimpan] = useState(false);
+    const [statusSimpan, setStatusSimpan] = useState<StatusSimpan>(null);
+    const acuanTersimpan = terakhirDisimpan ?? (loadedSettings ? { ...DEFAULT_STORE_SETTINGS, ...loadedSettings } : null);
+    // Kolom printer tidak dihitung: tersimpan otomatis per perangkat,
+    // bukan lewat tombol Simpan Profil.
+    const profilBerubah = !!acuanTersimpan
+        && !samaIsinya(tanpaKolomPerangkat(storeSettings) as StoreSettings, tanpaKolomPerangkat(acuanTersimpan) as StoreSettings);
+    const temuanProfil = periksaProfil(storeSettings);
+
+    // --- PRINTER PER PERANGKAT (utils/printerPerangkat.ts) ---
+    const [printerSendiri, setPrinterSendiri] = useState<PrinterPerangkat | null>(() => bacaPrinterPerangkat());
+    const bawaanDimuat = useData(() => StorageService.getPrinterBawaanToko(), [], 'store_settings');
+    const [bawaanBaru, setBawaanBaru] = useState<Omit<PrinterPerangkat, 'diaturPada'> | null>(null);
+    const bawaanToko = bawaanBaru ?? bawaanDimuat ?? null;
+    const [statusPrinter, setStatusPrinter] = useState<StatusSimpan>(null);
+    const printerAktif = {
+        printerType: storeSettings.printerType || '58mm',
+        useBluetoothPrinter: !!storeSettings.useBluetoothPrinter,
+        openCashDrawer: !!storeSettings.openCashDrawer,
+    };
+
+    const ubahPrinter = (patch: Partial<Omit<PrinterPerangkat, 'diaturPada'>>) => {
         try {
-            console.log('Saving store settings:', storeSettings);
-            await StorageService.saveStoreSettings(storeSettings);
-            alert('Pengaturan toko berhasil disimpan!');
+            const baru = simpanPrinterPerangkat({ ...printerAktif, ...patch });
+            setPrinterSendiri(baru);
+            setStoreSettings((s) => ({ ...s, printerType: baru.printerType, useBluetoothPrinter: baru.useBluetoothPrinter, openCashDrawer: baru.openCashDrawer }));
+            setStatusPrinter({ jenis: 'ok', teks: 'Tersimpan di perangkat ini.' });
+        } catch (e) {
+            setStatusPrinter({ jenis: 'galat', teks: e instanceof Error ? e.message : 'Gagal menyimpan di perangkat ini.' });
+        }
+    };
+
+    const pakaiBawaanToko = () => {
+        hapusPrinterPerangkat();
+        setPrinterSendiri(null);
+        if (bawaanToko) setStoreSettings((s) => ({ ...s, ...bawaanToko }));
+        setStatusPrinter({ jenis: 'ok', teks: 'Perangkat ini kembali memakai bawaan toko.' });
+    };
+
+    const jadikanBawaanToko = async () => {
+        try {
+            await StorageService.savePrinterBawaanToko(printerAktif);
+            setBawaanBaru(printerAktif);
+            setStatusPrinter({ jenis: 'ok', teks: 'Dijadikan bawaan toko untuk perangkat yang belum diatur sendiri.' });
+        } catch (e: any) {
+            setStatusPrinter({
+                jenis: 'galat',
+                teks: e?.code === 'permission-denied' ? 'Hanya Admin, Owner, dan Superadmin yang boleh mengubah bawaan toko.' : `Gagal: ${e?.message || 'terjadi kesalahan'}`,
+            });
+        }
+    };
+
+    const ubahProfil = (patch: Partial<StoreSettings>) => {
+        setStoreSettings((s) => ({ ...s, ...patch }));
+        setStatusSimpan(null);
+    };
+
+    const handleSaveStore = async () => {
+        const rapi = rapikanProfil(storeSettings);
+        setStoreSettings(rapi);
+        if (adaGalat(periksaProfil(rapi))) {
+            setStatusSimpan({ jenis: 'galat', teks: 'Belum disimpan — periksa isian Profil Toko yang ditandai merah.' });
+            return;
+        }
+        setSedangSimpan(true);
+        setStatusSimpan(null);
+        try {
+            await StorageService.saveStoreSettings(rapi);
+            setTerakhirDisimpan(rapi);
+            setStatusSimpan({ jenis: 'ok', teks: 'Tersimpan. Struk berikutnya memakai data baru.' });
         } catch (error: any) {
             console.error("Failed to save store settings:", error);
-            alert(`Gagal menyimpan pengaturan toko: ${error.message || 'Terjadi kesalahan'}`);
+            const ditolak = error?.code === 'permission-denied';
+            setStatusSimpan({
+                jenis: 'galat',
+                teks: ditolak
+                    ? 'Gagal: hanya Admin, Owner, dan Superadmin yang boleh mengubah pengaturan toko.'
+                    : `Gagal menyimpan: ${error?.message || 'terjadi kesalahan'}`,
+            });
+        } finally {
+            setSedangSimpan(false);
         }
     };
 
@@ -681,66 +760,16 @@ export const Settings: React.FC = () => {
             </div>
 
             {activeTab === 'store' && (
-                <div className="bg-white p-3 md:p-6 rounded-2xl shadow-sm border border-slate-200 animate-fade-in">
-                    <div className="flex items-start gap-3 md:gap-6 flex-col md:flex-row">
-                        <div className="bg-primary/10 p-4 rounded-full">
-                            <Store size={48} className="text-primary" />
-                        </div>
-                        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-6 w-full">
-                            <div className="col-span-2">
-                                <label htmlFor="storeName" className="block text-sm font-medium text-slate-700 mb-1">Nama Toko</label>
-                                <input id="storeName" name="storeName" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.name} onChange={e => setStoreSettings({ ...storeSettings, name: e.target.value })} placeholder="Contoh: Toko Maju Jaya" />
-                            </div>
-                            <div className="col-span-2">
-                                <label htmlFor="storeJargon" className="block text-sm font-medium text-slate-700 mb-1">Jargon / Slogan</label>
-                                <input id="storeJargon" name="storeJargon" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.jargon} onChange={e => setStoreSettings({ ...storeSettings, jargon: e.target.value })} placeholder="Murah, Lengkap, Berkualitas" />
-                            </div>
-                            <div className="col-span-2">
-                                <label htmlFor="storeAddress" className="block text-sm font-medium text-slate-700 mb-1">Alamat Lengkap</label>
-                                <textarea id="storeAddress" name="storeAddress" rows={2} className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.address} onChange={e => setStoreSettings({ ...storeSettings, address: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                                <label htmlFor="storePhone" className="block text-sm font-medium text-slate-700 mb-1">No. Telepon / WA</label>
-                                <input id="storePhone" name="storePhone" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.phone} onChange={e => setStoreSettings({ ...storeSettings, phone: e.target.value })} />
-                            </div>
-                            <div>
-                                <label htmlFor="storeInstagram" className="block text-sm font-medium text-slate-700 mb-1">Akun Instagram</label>
-                                <input id="storeInstagram" name="storeInstagram" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.instagram || ''} onChange={e => setStoreSettings({ ...storeSettings, instagram: e.target.value })} placeholder="@rumah_etnik_papua" />
-                            </div>
-                            <div>
-                                <label htmlFor="storeTiktok" className="block text-sm font-medium text-slate-700 mb-1">Akun TikTok</label>
-                                <input id="storeTiktok" name="storeTiktok" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.tiktok || ''} onChange={e => setStoreSettings({ ...storeSettings, tiktok: e.target.value })} placeholder="Rumah Etnik Papua" />
-                            </div>
-                            <div>
-                                <label htmlFor="storeBankInfo" className="block text-sm font-medium text-slate-700 mb-1">Info Bank Utama (Di Struk)</label>
-                                <textarea id="storeBankInfo" name="storeBankInfo" rows={3} className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.bankAccount} onChange={e => setStoreSettings({ ...storeSettings, bankAccount: e.target.value })} placeholder="BCA 123xxx an Budi&#10;Mandiri 456xxx an Budi" />
-                            </div>
-                            <div className="col-span-2">
-                                <label htmlFor="storeFooter" className="block text-sm font-medium text-slate-700 mb-1">Pesan Footer (Struk)</label>
-                                <input id="storeFooter" name="storeFooter" type="text" className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none" value={storeSettings.footerMessage} onChange={e => setStoreSettings({ ...storeSettings, footerMessage: e.target.value })} />
-                            </div>
-                            <div className="col-span-2">
-                                <label htmlFor="storeNotes" className="block text-sm font-medium text-slate-700 mb-1">Catatan Tambahan</label>
-                                <textarea
-                                    id="storeNotes"
-                                    name="storeNotes"
-                                    rows={3}
-                                    className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-primary outline-none"
-                                    value={storeSettings.notes || ''}
-                                    onChange={e => setStoreSettings({ ...storeSettings, notes: e.target.value })}
-                                    placeholder="Catatan internal untuk toko (tidak ditampilkan di struk)"
-                                ></textarea>
-                            </div>
-
-                        </div>
-                    </div>
-
-                    <div className="mt-3 md:mt-6 flex justify-end">
-                        <button onClick={handleSaveStore} className="bg-primary text-white px-4 md:px-6 py-2.5 rounded-lg font-bold hover:bg-primary/90 flex items-center gap-2">
-                            <Save size={18} /> Simpan Pengaturan
-                        </button>
-                    </div>
-                </div>
+                <ProfilToko
+                    settings={storeSettings}
+                    ubah={ubahProfil}
+                    temuan={temuanProfil}
+                    berubah={profilBerubah}
+                    sedangSimpan={sedangSimpan}
+                    status={statusSimpan}
+                    onSimpan={handleSaveStore}
+                    onKeTab={setActiveTab}
+                />
             )}
 
             {activeTab === 'print' && (
@@ -751,25 +780,47 @@ export const Settings: React.FC = () => {
                         </div>
                         <div className="flex-1 w-full">
                             <div className="border-slate-100 pb-4">
-                                <h4 className="font-bold text-slate-800 mb-3 flex items-center gap-2"><Printer size={16} /> Pengaturan Cetak Nota</h4>
+                                <h4 className="font-bold text-slate-800 mb-1 flex items-center gap-2"><Printer size={16} /> Pengaturan Cetak Nota</h4>
+                                <p className="text-xs text-slate-500 mb-3">
+                                    Berlaku <strong>hanya untuk perangkat ini</strong> dan tersimpan otomatis — HP kasir, tablet, dan laptop kantor bisa memakai printer berbeda.
+                                </p>
+                                <div className={`mb-4 p-3 rounded-xl border text-xs flex flex-wrap items-center gap-x-3 gap-y-2 ${printerSendiri ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                                    <span className="flex-1 min-w-[220px]">
+                                        {printerSendiri ? (
+                                            <>Perangkat ini memakai <strong>pengaturan sendiri</strong>.</>
+                                        ) : (
+                                            <>Perangkat ini memakai <strong>bawaan toko</strong>{bawaanToko ? ` (${bawaanToko.printerType}${bawaanToko.useBluetoothPrinter ? ', Bluetooth' : ''})` : ''}. Pilih kertas di bawah untuk mengaturnya sendiri.</>
+                                        )}
+                                    </span>
+                                    {printerSendiri && (
+                                        <button type="button" onClick={pakaiBawaanToko} className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50">
+                                            Pakai bawaan toko
+                                        </button>
+                                    )}
+                                    {canManageStore && (
+                                        <button type="button" onClick={jadikanBawaanToko} className="px-2.5 py-1 rounded-lg border border-primary/30 bg-white text-primary font-semibold hover:bg-primary/5" title="Perangkat yang belum diatur sendiri akan memakai pengaturan ini">
+                                            Jadikan bawaan toko
+                                        </button>
+                                    )}
+                                </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                                     <div>
                                         <p className="block text-sm font-medium text-slate-700 mb-2">Jenis Printer / Ukuran Kertas</p>
                                         <div className="grid grid-cols-3 gap-2">
                                             <button
-                                                onClick={() => setStoreSettings({ ...storeSettings, printerType: '58mm' })}
+                                                onClick={() => ubahPrinter({ printerType: '58mm' })}
                                                 className={`p-2 text-sm rounded border transition-colors ${storeSettings.printerType === '58mm' ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'} `}
                                             >
                                                 Thermal 58mm
                                             </button>
                                             <button
-                                                onClick={() => setStoreSettings({ ...storeSettings, printerType: '80mm' })}
+                                                onClick={() => ubahPrinter({ printerType: '80mm' })}
                                                 className={`p-2 text-sm rounded border transition-colors ${storeSettings.printerType === '80mm' ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'} `}
                                             >
                                                 Thermal 80mm
                                             </button>
                                             <button
-                                                onClick={() => setStoreSettings({ ...storeSettings, printerType: 'A4' })}
+                                                onClick={() => ubahPrinter({ printerType: 'A4' })}
                                                 className={`p-2 text-sm rounded border transition-colors ${storeSettings.printerType === 'A4' ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'} `}
                                             >
                                                 DotMatrix / A4
@@ -777,37 +828,14 @@ export const Settings: React.FC = () => {
                                         </div>
                                     </div>
                                 </div>
-                                <div className="flex flex-wrap gap-3 md:gap-6 mt-2">
-                                    <label htmlFor="showLogo" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showLogo" name="showLogo" type="checkbox" checked={storeSettings.showLogo !== false} onChange={e => setStoreSettings({ ...storeSettings, showLogo: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Logo</span>
-                                    </label>
-                                    <label htmlFor="showAddress" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showAddress" name="showAddress" type="checkbox" checked={storeSettings.showAddress !== false} onChange={e => setStoreSettings({ ...storeSettings, showAddress: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Alamat</span>
-                                    </label>
-                                    <label htmlFor="showPhone" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showPhone" name="showPhone" type="checkbox" checked={storeSettings.showPhone !== false} onChange={e => setStoreSettings({ ...storeSettings, showPhone: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Telepon/WA</span>
-                                    </label>
-                                    <label htmlFor="showInstagram" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showInstagram" name="showInstagram" type="checkbox" checked={storeSettings.showInstagram !== false} onChange={e => setStoreSettings({ ...storeSettings, showInstagram: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Instagram</span>
-                                    </label>
-                                    <label htmlFor="showTiktok" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showTiktok" name="showTiktok" type="checkbox" checked={storeSettings.showTiktok !== false} onChange={e => setStoreSettings({ ...storeSettings, showTiktok: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan TikTok</span>
-                                    </label>
-                                    <label htmlFor="showJargon" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showJargon" name="showJargon" type="checkbox" checked={storeSettings.showJargon !== false} onChange={e => setStoreSettings({ ...storeSettings, showJargon: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Jargon</span>
-                                    </label>
-                                    <label htmlFor="showBank" className="flex items-center gap-2 cursor-pointer">
-                                        <input id="showBank" name="showBank" type="checkbox" checked={storeSettings.showBank !== false} onChange={e => setStoreSettings({ ...storeSettings, showBank: e.target.checked })} className="w-4 h-4 text-primary rounded" />
-                                        <span className="text-sm text-slate-700">Tampilkan Info Bank</span>
-                                    </label>
-                                </div>
-                                
+                                {canManageStore && (
+                                    <p className="text-xs text-slate-500 mt-2">
+                                        Isi kop struk (logo, alamat, telepon, media sosial, slogan, rekening) diatur di{' '}
+                                        <button type="button" onClick={() => setActiveTab('store')} className="text-primary font-semibold hover:underline">Profil Toko</button>,
+                                        lengkap dengan pratinjaunya.
+                                    </p>
+                                )}
+
                                 <div className="mt-4 p-4 border border-blue-100 bg-blue-50/50 rounded-lg">
                                     <h5 className="font-semibold text-slate-800 mb-2 flex items-center gap-2"><Bluetooth size={16} className="text-blue-600" /> Bluetooth Printer (Auto-Connect Universal)</h5>
                                     <p className="text-xs text-slate-600 mb-3">Mendukung semua merk printer thermal Bluetooth (RPP02N, Panda, Iware, MPT-II, POS-58, EPPOS, Epson, Goojprt, dll). Pairing hanya perlu dilakukan sekali.</p>
@@ -815,13 +843,13 @@ export const Settings: React.FC = () => {
                                     <div className="flex flex-col gap-4">
                                         <div className="flex flex-wrap gap-4 items-center">
                                             <label htmlFor="useBluetoothPrinter" className="flex items-center gap-2 cursor-pointer">
-                                                <input id="useBluetoothPrinter" name="useBluetoothPrinter" type="checkbox" checked={storeSettings.useBluetoothPrinter || false} onChange={e => setStoreSettings({ ...storeSettings, useBluetoothPrinter: e.target.checked })} className="w-4 h-4 text-blue-600 rounded" />
+                                                <input id="useBluetoothPrinter" name="useBluetoothPrinter" type="checkbox" checked={storeSettings.useBluetoothPrinter || false} onChange={e => ubahPrinter({ useBluetoothPrinter: e.target.checked })} className="w-4 h-4 text-blue-600 rounded" />
                                                 <span className="text-sm font-medium text-slate-700">Aktifkan Bluetooth Print</span>
                                             </label>
 
                                             {storeSettings.useBluetoothPrinter && (
                                                 <label htmlFor="openCashDrawer" className="flex items-center gap-2 cursor-pointer ml-2 sm:ml-4">
-                                                    <input id="openCashDrawer" name="openCashDrawer" type="checkbox" checked={storeSettings.openCashDrawer || false} onChange={e => setStoreSettings({ ...storeSettings, openCashDrawer: e.target.checked })} className="w-4 h-4 text-emerald-600 rounded" />
+                                                    <input id="openCashDrawer" name="openCashDrawer" type="checkbox" checked={storeSettings.openCashDrawer || false} onChange={e => ubahPrinter({ openCashDrawer: e.target.checked })} className="w-4 h-4 text-emerald-600 rounded" />
                                                     <span className="text-sm font-medium text-slate-700">Buka Laci Kasir Otomatis (RJ11)</span>
                                                 </label>
                                             )}
@@ -908,10 +936,12 @@ export const Settings: React.FC = () => {
                         </div>
                     </div>
 
-                    <div className="mt-3 md:mt-6 flex justify-end">
-                        <button onClick={handleSaveStore} className="bg-primary text-white px-4 md:px-6 py-2.5 rounded-lg font-bold hover:bg-primary/90 flex items-center gap-2">
-                            <Save size={18} /> Simpan Pengaturan
-                        </button>
+                    <div role="status" className="mt-3 md:mt-6 text-xs min-h-[1rem]">
+                        {statusPrinter ? (
+                            <span className={`font-semibold ${statusPrinter.jenis === 'ok' ? 'text-emerald-700' : 'text-rose-700'}`}>{statusPrinter.teks}</span>
+                        ) : (
+                            <span className="text-slate-400">Perubahan di halaman ini langsung tersimpan di perangkat ini — tidak perlu menekan Simpan.</span>
+                        )}
                     </div>
                 </div>
             )}

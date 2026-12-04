@@ -1,5 +1,7 @@
 import { Transaction, StoreSettings } from '../types';
-import { parseWaktuToko, STORE_TIME_ZONE } from '../utils';
+import { formatIDR, formatNumber } from '../utils';
+import { diskonStruk, waktuStruk } from './strukRingkas';
+import { PESAN_PENUTUP_BAWAAN, sloganStruk } from './printHelpers';
 
 
 // Simple ESC/POS Encoder Utility
@@ -98,29 +100,10 @@ export class EscPosEncoder {
     }
 }
 
-// Diurai sebagai jam TOKO. Dulu `new Date(dateStr)`: string kanonik
-// berspasi menjadi Invalid Date di Safari/iPhone — struk tercetak dengan
-// tanggal "Invalid Date" — dan di peramban lain dibaca sebagai jam perangkat.
-const formatDateWithTime = (dateStr: string) => {
-    const date = parseWaktuToko(dateStr);
-    const datePart = date.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-    const timePart = date.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false });
-    return `${datePart} ${timePart}`;
-};
 
-const formatNumber = (val: number | string | null | undefined): string => {
-    if (val === null || val === undefined || val === '') return '0';
-    const num = typeof val === 'number' ? val : Number(val);
-    if (isNaN(num)) return '0';
-    const isNegative = num < 0;
-    const absNum = Math.abs(Math.round(num));
-    const formatted = absNum.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    return `${isNegative ? '-' : ''}${formatted}`;
-};
-
-const formatIDR = (val: number | string | null | undefined): string => {
-    return 'Rp ' + formatNumber(val);
-};
+// Rupiah & angka di struk Bluetooth memakai fungsi yang SAMA dengan layar
+// dan struk browser (STANDAR_NOMINAL.md). Salinan lokal sebelumnya menulis
+// minus sebagai "Rp -5.000", sedangkan aplikasi menulis "-Rp 5.000".
 
 export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings & { isTemporarySlip?: boolean }): Uint8Array => {
     const encoder = new EscPosEncoder();
@@ -158,7 +141,7 @@ export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings &
     }
 
     encoder.alignLeft()
-        .textLine(`Tgl  : ${formatDateWithTime(tx.date)}`)
+        .textLine(`Waktu: ${waktuStruk(tx.date)}`)
         .textLine(`No   : ${tx.invoiceNumber || tx.id}`)
         .textLine(`Kasir: ${tx.cashierName}`)
         .textLine(`Plg  : ${tx.customerName && tx.customerName !== 'Pelanggan Umum' ? tx.customerName : 'Pelanggan Umum (walk-in)'}`)
@@ -179,13 +162,15 @@ export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings &
     encoder.line('-', width);
 
     // Totals
-    const discountAmount = tx.discountAmount || 0;
-    const subTotal = tx.totalAmount + discountAmount;
+    // Sama dengan struk browser (utils/strukRingkas.ts).
+    const diskon = diskonStruk(tx);
+    const discountAmount = diskon.jumlah;
+    const subTotal = diskon.subtotal;
 
     if (settings.isTemporarySlip) {
         encoder.tableRow('Subtotal', formatIDR(subTotal), width);
         if (discountAmount > 0) {
-            encoder.tableRow('Diskon', `-${formatIDR(discountAmount)}`, width);
+            encoder.tableRow(diskon.label, `-${formatIDR(discountAmount)}`, width);
         }
         encoder.bold(true).tableRow('TOTAL SEMENTARA', formatIDR(tx.totalAmount), width).bold(false);
         encoder.line('-', width);
@@ -198,7 +183,7 @@ export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings &
     } else {
         encoder.tableRow('Subtotal', formatIDR(subTotal), width);
         if (discountAmount > 0) {
-            encoder.tableRow('Diskon', `-${formatIDR(discountAmount)}`, width);
+            encoder.tableRow(diskon.label, `-${formatIDR(discountAmount)}`, width);
         }
         encoder.bold(true).tableRow('TOTAL', formatIDR(tx.totalAmount), width).bold(false);
         
@@ -215,11 +200,13 @@ export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings &
     encoder.newline()
         .alignCenter();
     
-    if (settings.showJargon && settings.jargon) {
-        encoder.textLine(settings.jargon);
+    // Sama dengan struk browser (utils/printHelpers.ts): pesan penutup lalu
+    // slogan, memakai kalimat bawaan bila isian Profil Toko kosong.
+    if (!settings.isTemporarySlip) {
+        (settings.footerMessage?.trim() || PESAN_PENUTUP_BAWAAN).split('\n').forEach((b) => encoder.textLine(b));
     }
-    if (settings.footerMessage) {
-        encoder.textLine(settings.footerMessage);
+    if (settings.showJargon !== false) {
+        encoder.textLine(`"${sloganStruk(settings.jargon)}"`);
     }
 
     // Buka cash drawer jika diaktifkan di settings dan bukan temporary slip

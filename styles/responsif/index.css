@@ -1,0 +1,24 @@
+/* ==========================================================================
+   CSS RESPONSIF — satu pintu untuk semua aturan tampilan HP
+   ==========================================================================
+   Dimuat oleh app/globals.css (baris @import paling atas). Panduan pakai:
+   styles/responsif/README.md
+
+   Urutan berkas penting: token dulu, lalu dasar, baru komponen.
+
+   Cara kerjanya dengan Tailwind:
+   - Berkas di folder ini dimuat SEBELUM utilitas Tailwind, jadi kelas di
+     sini adalah "bawaan" yang masih bisa ditimpa utilitas di JSX.
+     Contoh: <button className="tombol tombol-utama px-8"> → px-8 menang.
+   - Di dalam berkas boleh memakai @apply, termasuk varian md:/lg:.
+   - Batas layar mengikuti Tailwind: HP < 640px, tablet kecil 640–767px,
+     tablet/laptop ≥ 768px (md), laptop lebar ≥ 1024px (lg).
+   ========================================================================== */
+
+@import "./01-token.css";
+@import "./02-dasar.css";
+@import "./03-tipografi.css";
+@import "./04-tata-letak.css";
+@import "./05-tombol.css";
+@import "./06-formulir.css";
+@import "./07-tabel.css";

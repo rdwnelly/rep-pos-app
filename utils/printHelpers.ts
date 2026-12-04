@@ -1,5 +1,21 @@
 import { Transaction, StoreSettings, Purchase, BankAccount } from '../types';
-import { formatDateDateOnly, formatIDR, formatNumber, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
+import { formatDateDateOnly, formatIDR, formatNumber, STORE_TIME_ZONE } from '../utils';
+
+import { escapeHtml, teksBerbaris } from './escapeHtml';
+import { diskonStruk, waktuStruk } from './strukRingkas';
+
+/*
+ * Teks yang dulu ditulis tetap di struk thermal browser. Sekarang struk
+ * memakai isian Pesan Penutup dan Slogan di Profil Toko, dan kalimat ini
+ * hanya dipakai bila isiannya kosong — supaya struk yang sudah berjalan
+ * tidak tiba-tiba kehilangan teksnya.
+ */
+export const PESAN_PENUTUP_BAWAAN = 'Terima kasih atas kunjungan Anda.';
+export const SLOGAN_BAWAAN = 'Papua Punya Cerita, Kami Sajikan dalam Rasa';
+
+/** Slogan untuk struk, tanpa tanda kutip di tepi (struk menambahkannya sendiri). */
+export const sloganStruk = (jargon?: string | null) =>
+  (jargon || '').trim().replace(/^["'\u201C\u201D\u2018\u2019]+|["'\u201C\u201D\u2018\u2019]+$/g, '').trim() || SLOGAN_BAWAAN;
 
 /** Berkas logo lembaga, dipakai di seluruh dokumen cetak & PDF. */
 export const REPORT_LOGO_SRC = '/logo-rep.png';
@@ -59,12 +75,6 @@ export const REPORT_PRINT_SCRIPT = `
 // Diurai sebagai jam TOKO. Dulu `new Date(dateStr)`: string kanonik
 // berspasi menjadi Invalid Date di Safari/iPhone — struk tercetak dengan
 // tanggal "Invalid Date" — dan di peramban lain dibaca sebagai jam perangkat.
-const formatDateWithTime = (dateStr: string) => {
-    const date = parseWaktuToko(dateStr);
-    const datePart = date.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const timePart = date.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).replace(':', '.');
-    return `${datePart} ${timePart}`;
-};
 
 // ==========================================
 // QRIS Helper Functions for Receipt QR Code
@@ -253,9 +263,10 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
         css = `${bodyBase} .print-page { ${containerCss} box-sizing: border-box; }`;
     }
 
-    // Calculations
-    const discountAmount = tx.discountAmount || 0;
-    const subTotal = tx.totalAmount + discountAmount;
+    // Calculations — sama dengan struk Bluetooth (utils/strukRingkas.ts).
+    const diskon = diskonStruk(tx);
+    const discountAmount = diskon.jumlah;
+    const subTotal = diskon.subtotal;
 
     // Items HTML
     let itemsHtml = '';
@@ -314,7 +325,7 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
                         <div class="store-info">
                             <div class="store-name">${settings.name}</div>
                             ${settings.showJargon ? `<div class="store-jargon">${settings.jargon}</div>` : ''}
-                            ${settings.showAddress ? `<div class="info-text">${settings.address}</div>` : ''}
+                            ${settings.showAddress ? `<div class="info-text">${teksBerbaris(settings.address)}</div>` : ''}
                             <div class="info-text">${settings.phone}</div>
                         </div>
                         <div class="customer-info">
@@ -336,7 +347,7 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
                             </td>
                             <td style="border: none; padding: 0 0 2px 0; text-align: right; width: 50%;">
                                 <div class="info-text">
-                                    ${formatDateWithTime(tx.date)}
+                                    ${waktuStruk(tx.date)}
                                 </div>
                             </td>
                         </tr>
@@ -378,10 +389,10 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
                                     <td style="width: 140px;">Sub Total</td>
                                     <td style="width: 120px; text-align: right;">${formatIDR(subTotal)}</td>
                                 </tr>
-                                <tr>
-                                    <td>Diskon</td>
-                                    <td style="text-align: right;">${discountAmount > 0 ? formatIDR(discountAmount) : 'Rp 0'}</td>
-                                </tr>
+                                ${discountAmount > 0 ? `<tr>
+                                    <td>${diskon.label}</td>
+                                    <td style="text-align: right;">-${formatIDR(discountAmount)}</td>
+                                </tr>` : ''}
                                 <tr>
                                     <td style="font-weight: bold;">${isSlip ? 'Total Sementara' : 'Total Bayar'}</td>
                                     <td style="text-align: right; font-weight: bold;">${formatIDR(tx.totalAmount)}</td>
@@ -437,7 +448,7 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
             <div style="text-align: center; margin-bottom: 4px; border-bottom: 1px dashed #000; padding-bottom: 4px;">
                 ${settings.showLogo !== false ? `<img src="/logo-rep.png" alt="Logo Rumah Etnik Papua" style="width: 150px; max-width: 100%; height: auto; margin: 0 auto 3px; display: block; object-fit: contain;" />` : ''}
                 <h3 style="font-family: 'Lora', serif; margin: 0; font-size: 13px; text-transform: uppercase;">${settings.name || 'Toko'}</h3>
-                ${settings.showAddress !== false && settings.address ? `<p style="margin: 1px 0; font-size: 9px;">${settings.address}</p>` : ''}
+                ${settings.showAddress !== false && settings.address ? `<p style="margin: 1px 0; font-size: 9px;">${teksBerbaris(settings.address)}</p>` : ''}
                 ${settings.showPhone !== false && settings.phone ? `<p style="margin: 1px 0; font-size: 9px;">WA: ${settings.phone}</p>` : ''}
                 ${settings.showInstagram !== false && settings.instagram || settings.showTiktok !== false && settings.tiktok ?
                 `<p style="margin: 1px 0; font-size: 9px;">
@@ -454,7 +465,7 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
             <div style="margin-bottom: 4px; border-bottom: 1px dashed #000; padding-bottom: 4px;">
                 <table style="width: 100%; border: none; font-size: 9px; border-collapse: collapse;" cellspacing="0" cellpadding="0">
                     <tr><td style="width: 35%; border: none; padding: 1px 0; vertical-align: top;">No. ${isSlip ? 'Bill' : 'Struk'}</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${tx.invoiceNumber || tx.id}</td></tr>
-                    <tr><td style="border: none; padding: 1px 0; vertical-align: top;">Tanggal</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${formatDate(tx.date)}</td></tr>
+                    <tr><td style="border: none; padding: 1px 0; vertical-align: top;">Waktu</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${waktuStruk(tx.date)}</td></tr>
                     <tr><td style="border: none; padding: 1px 0; vertical-align: top;">Kasir</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${tx.cashierName}</td></tr>
                     <tr><td style="border: none; padding: 1px 0; vertical-align: top;">Pelanggan</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${tx.customerName && tx.customerName !== 'Pelanggan Umum' ? tx.customerName : 'Pelanggan Umum (walk-in)'}</td></tr>
                     <tr><td style="border: none; padding: 1px 0; vertical-align: top;">No. HP</td><td style="border: none; padding: 1px 0; vertical-align: top;">: ${tx.customerPhone || '-'}</td></tr>
@@ -489,7 +500,7 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
                 </div>
                 ${discountAmount > 0 ? `
                 <div style="display: flex; justify-content: space-between; margin-bottom: 1px;">
-                    <span>Diskon</span>
+                    <span>${diskon.label}</span>
                     <span>-${formatIDR(discountAmount)}</span>
                 </div>` : ''}
                 <div style="display: flex; justify-content: space-between; margin-bottom: 1px; font-size: 11px; font-weight: bold; margin-top: 3px;">
@@ -527,8 +538,8 @@ export const generatePrintInvoice = (tx: Transaction, settings: StoreSettings, f
             `}
             
             <div class="footer" style="text-align: center; font-size: 9px; margin-top: 4px; padding-bottom: 0px;">
-                ${!isSlip ? `<p style="margin: 1px 0; font-weight: bold;">Terima kasih atas kunjungan Anda.</p>` : ''}
-                <p style="margin: 1px 0; font-style: italic;">"Papua Punya Cerita, Kami Sajikan dalam Rasa"</p>
+                ${!isSlip ? `<p style="margin: 1px 0; font-weight: bold;">${teksBerbaris(settings.footerMessage?.trim() || PESAN_PENUTUP_BAWAAN)}</p>` : ''}
+                ${settings.showJargon !== false ? `<p style="margin: 1px 0; font-style: italic;">"${escapeHtml(sloganStruk(settings.jargon))}"</p>` : ''}
                 ${settings.showBank && bankInfo && !isSlip ? `<p style="margin:4px 0 0 0; text-align: left;">Info Transfer:<br/>${bankInfo}</p>` : ''}
             </div>
         `;
@@ -901,7 +912,7 @@ export const generatePrintPurchaseNote = (purchase: Purchase, settings: StoreSet
             <div class="header-container">
                 <div class="store-info">
                     <h2 style="margin: 0 0 2px 0; font-size: 18px;">${settings.name}</h2>
-                    ${settings.showAddress ? `<p style="margin: 0 0 1px 0; font-size: 10px;">${settings.address}</p>` : ''}
+                    ${settings.showAddress ? `<p style="margin: 0 0 1px 0; font-size: 10px;">${teksBerbaris(settings.address)}</p>` : ''}
                     <p style="margin: 0; font-size: 10px;">${settings.phone}</p>
                 </div>
                 <div class="supplier-info">

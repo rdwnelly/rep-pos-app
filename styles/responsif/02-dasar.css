@@ -1,0 +1,79 @@
+/* ==========================================================================
+   02 · DASAR — kepadatan layar HP & ruang bilah bawah
+   ==========================================================================
+   Dipindahkan dari app/globals.css tanpa mengubah nilainya.
+   ========================================================================== */
+
+/* KEPADATAN MOBILE
+   Aplikasi ini punya belasan layar dengan belasan ribu baris penanda kelas.
+   Tailwind memakai satuan rem untuk ukuran font, padding, margin, gap, dan
+   lebar. Jadi memperkecil font dasar dokumen di HP mengecilkan semuanya
+   secara sebanding: teks tidak terpotong dan komponen otomatis lebih padat.
+
+   Yang TIDAK ikut mengecil: apa pun yang ditulis dalam px (tebal garis, ikon
+   lucide, --tinggi-sentuh, lembar cetak A4) — disengaja, supaya sasaran
+   sentuh tetap nyaman dan hasil cetak tetap berukuran benar. */
+
+/* HP: 14px (−12,5%). Tablet kecil: 15px. Laptop ke atas: tetap 16px. */
+@media screen and (max-width: 639px) {
+    html {
+        font-size: 87.5%;
+    }
+}
+
+@media screen and (min-width: 640px) and (max-width: 767px) {
+    html {
+        font-size: 93.75%;
+    }
+}
+
+/* Hasil cetak selalu 16px: struk dan lembar A4 tidak boleh ikut menyusut
+   hanya karena dicetak dari HP. */
+@media print {
+
+    html,
+    body {
+        font-size: 16px;
+    }
+}
+
+/* Ruang untuk bilah navigasi bawah, hanya di layar HP. Dipasang sebagai
+   kelas (bukan inline style) supaya di laptop tidak menyisakan ruang kosong
+   di bawah halaman. Dipakai components/Layout.tsx. */
+@media screen and (max-width: 767px) {
+    .ruang-bilah-bawah {
+        padding-bottom: calc(var(--tinggi-nav-bawah) + env(safe-area-inset-bottom) + 0.5rem) !important;
+    }
+}
+
+/* Bilah aksi bawah milik layar (bilah keranjang POS & Transaksi Susulan).
+   Keduanya tadinya `fixed bottom-0 z-40` — posisi dan lapisan yang sama
+   dengan bilah navigasi bawah, jadi di HP keduanya saling menutupi dan
+   tombol Bayar bisa tidak tersentuh. Di sini bilah aksi didudukkan tepat
+   di atas bilah navigasi, dengan z-index satu tingkat di bawahnya.
+   Dari 768px ke atas bilah navigasi tidak ada, jadi bilah aksi kembali
+   menempel ke dasar layar. */
+.bilah-aksi-bawah {
+    bottom: 0;
+}
+
+@media screen and (max-width: 767px) {
+    .bilah-aksi-bawah {
+        bottom: calc(var(--tinggi-nav-bawah) + env(safe-area-inset-bottom));
+    }
+}
+
+/* Gulir halus di layar sentuh */
+.touch-scroll {
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Baris yang digeser horizontal tanpa batang gulir (deretan chip/aksi) */
+.scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+    display: none;
+}

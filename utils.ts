@@ -1,18 +1,40 @@
 import { Product } from "./types";
 
+/* ==========================================================================
+ * STANDAR PENULISAN NOMINAL & RUPIAH — lihat STANDAR_NOMINAL.md
+ *
+ *   Rupiah      : "Rp 1.500.000"   (Rp + spasi, titik pemisah ribuan, tanpa ",00")
+ *   Negatif     : "-Rp 50.000"     (minus di depan "Rp")
+ *   Angka biasa : "1.250"          (titik pemisah ribuan)
+ *   Desimal     : "12,5"           (KOMA pemisah desimal — titik selalu ribuan)
+ *   Persen      : "12,5%"
+ *   Ringkas     : "Rp 1,5 jt", "Rp 250 rb", "Rp 2 M" (hanya sumbu grafik)
+ *
+ * Semua layar, struk, PDF, dan pesan WhatsApp WAJIB memakai fungsi di
+ * bawah ini. Dijaga oleh tests/standar-nominal.ts.
+ * ========================================================================== */
+
+/** Sisipkan titik pemisah ribuan pada deretan digit: "1500000" → "1.500.000". */
+const titikRibuan = (digit: string): string => digit.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+const keAngka = (v: number | string | null | undefined): number => {
+  if (v === null || v === undefined || v === '') return NaN;
+  return typeof v === 'number' ? v : Number(v);
+};
+
 /**
  * Format angka atau nominal uang ke standar mata uang Rupiah (Rp)
  * dengan tanda titik (.) sebagai pemisah ribuan.
  * Contoh: 10000 -> "Rp 10.000", -50000 -> "-Rp 50.000", 0 -> "Rp 0"
+ * Rupiah tidak memakai sen: nilai dibulatkan ke rupiah terdekat.
  */
 export const formatIDR = (amount: number | string | null | undefined): string => {
-  if (amount === null || amount === undefined || amount === '') return 'Rp 0';
-  const num = typeof amount === 'number' ? amount : Number(amount);
-  if (isNaN(num)) return 'Rp 0';
-  const isNegative = num < 0;
-  const absNum = Math.abs(Math.round(num));
-  const formatted = absNum.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${isNegative ? '-Rp ' : 'Rp '}${formatted}`;
+  const num = keAngka(amount);
+  if (!Number.isFinite(num)) return 'Rp 0';
+  // Dibulatkan DULU baru dicek tandanya, supaya -0,4 tertulis "Rp 0",
+  // bukan "-Rp 0".
+  const bulat = Math.round(num);
+  return `${bulat < 0 ? '-Rp ' : 'Rp '}${titikRibuan(String(Math.abs(bulat)))}`;
 };
 
 /**
@@ -21,22 +43,71 @@ export const formatIDR = (amount: number | string | null | undefined): string =>
  * Contoh: 10000 -> "10.000", 1234.5 -> "1.234,5"
  */
 export const formatNumber = (amount: number | string | null | undefined, decimals?: number): string => {
-  if (amount === null || amount === undefined || amount === '') return '0';
-  const num = typeof amount === 'number' ? amount : Number(amount);
-  if (isNaN(num)) return '0';
-  const isNegative = num < 0;
-  const absNum = Math.abs(num);
-  
+  const num = keAngka(amount);
+  if (!Number.isFinite(num)) return '0';
+
   if (decimals !== undefined && decimals > 0) {
-    const fixed = absNum.toFixed(decimals);
+    const fixed = Math.abs(num).toFixed(decimals);
     const [intPart, decPart] = fixed.split('.');
-    const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    return `${isNegative ? '-' : ''}${formattedInt},${decPart}`;
+    const nol = /^0+$/.test(intPart) && /^0+$/.test(decPart);
+    return `${num < 0 && !nol ? '-' : ''}${titikRibuan(intPart)},${decPart}`;
   }
-  
-  const rounded = Math.round(absNum);
-  const formatted = rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${isNegative ? '-' : ''}${formatted}`;
+
+  const bulat = Math.round(num);
+  return `${bulat < 0 ? '-' : ''}${titikRibuan(String(Math.abs(bulat)))}`;
+};
+
+/**
+ * Persentase dengan koma desimal: 12.5 → "12,5%", 40 → "40,0%".
+ * Pengganti `x.toFixed(1) + '%'` yang menulis "12.5%" — titik di situ
+ * terbaca sebagai pemisah ribuan.
+ */
+export const formatPersen = (nilai: number | string | null | undefined, desimal = 1): string =>
+  `${formatNumber(Number.isFinite(keAngka(nilai)) ? nilai : 0, desimal)}%`;
+
+/**
+ * Rupiah ringkas untuk ruang sempit (sumbu grafik):
+ * 950 → "Rp 950", 250000 → "Rp 250 rb", 1500000 → "Rp 1,5 jt",
+ * 2000000000 → "Rp 2 M", 3500000000000 → "Rp 3,5 T".
+ * Jangan dipakai untuk angka yang harus dicocokkan (struk, setoran).
+ */
+export const formatIDRRingkas = (amount: number | string | null | undefined): string => {
+  const num = keAngka(amount);
+  if (!Number.isFinite(num) || Math.round(num) === 0) return 'Rp 0';
+  const tanda = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  const satuan: Array<[number, string]> = [[1e12, 'T'], [1e9, 'M'], [1e6, 'jt'], [1e3, 'rb']];
+  for (const [batas, nama] of satuan) {
+    // 999.999 dibulatkan menjadi "1 jt", bukan "1.000 rb".
+    if (abs >= batas || (nama !== 'rb' && Math.round((abs / batas) * 10) >= 10)) {
+      const nilai = Math.round((abs / batas) * 10) / 10;
+      const teks = Number.isInteger(nilai) ? titikRibuan(String(nilai)) : formatNumber(nilai, 1);
+      return `${tanda}Rp ${teks} ${nama}`;
+    }
+  }
+  return `${tanda}Rp ${Math.round(abs)}`;
+};
+
+/**
+ * Baca nominal yang diketik pengguna: "Rp 1.500.000" / "1.500.000" / "1500000" → 1500000.
+ * Hanya digit yang dipakai (titik ribuan dibuang). Kosong → 0.
+ */
+export const angkaNominal = (teks: string | number | null | undefined): number => {
+  if (typeof teks === 'number') return Number.isFinite(teks) ? teks : 0;
+  const digit = String(teks ?? '').replace(/\D/g, '');
+  return digit ? Number(digit) : 0;
+};
+
+/**
+ * Isi kolom input nominal saat diketik: 1500000 / "1500000" → "1.500.000".
+ * Kosong tetap kosong (supaya placeholder "0" terlihat).
+ */
+export const tampilNominalInput = (nilai: string | number | null | undefined): string => {
+  if (nilai === null || nilai === undefined || nilai === '') return '';
+  const digit = typeof nilai === 'number'
+    ? (Number.isFinite(nilai) ? String(Math.round(Math.abs(nilai))) : '')
+    : String(nilai).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  return digit ? titikRibuan(digit) : '';
 };
 
 export const formatDate = (dateString: string): string => {

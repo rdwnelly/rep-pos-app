@@ -1,0 +1,53 @@
+/* ==========================================================================
+   06 · FORMULIR — kolom isian, label, nominal
+   ========================================================================== */
+
+/* Kolom input di HP dipaksa 16px.
+   iOS Safari memperbesar halaman sendiri setiap kali pengguna menyentuh
+   kolom yang fontnya di bawah 16px, dan halaman tidak kembali ke ukuran
+   semula — itu justru penyebab tampilan "terpotong" yang paling sering
+   dikeluhkan. Karena font dasar di HP sudah diturunkan ke 14px, kelas
+   seperti `text-base` kini bernilai 14px dan akan memicu zoom itu, jadi
+   kolom input harus dikecualikan dari penyusutan.
+
+   `!important` dipakai dengan sadar: pemilih elemen (0,0,1) kalah dari
+   kelas Tailwind (0,1,0) yang terpasang di hampir semua input di
+   aplikasi ini, sehingga tanpa itu aturannya tidak berpengaruh sama
+   sekali. Teksnya tidak terpotong — kolomnya yang ikut menyesuaikan,
+   dan 16px justru lebih enak untuk diketik dengan jempol. */
+@media screen and (max-width: 767px) {
+
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.input-nominal-besar),
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+}
+
+/* Kolom nominal pembayaran di POS dan Transaksi Susulan.
+   Dikecualikan dari aturan 16px di atas lewat :not(.input-nominal-besar),
+   karena kasir mengetik nominal uang pelanggan sambil memegang uangnya.
+   Menimpanya dengan kelas biasa tidak akan berhasil: aturan di atas
+   bernilai (0,3,1), sedangkan sebuah kelas hanya (0,1,0). Di HP tetap
+   16px — proporsional dengan layar sempit sekaligus aman dari zoom iOS. */
+.input-nominal-besar {
+    font-size: 16px;
+}
+
+@media screen and (min-width: 768px) {
+    .input-nominal-besar {
+        font-size: 1.5rem;
+    }
+}
+
+/* Kolom isian standar: tinggi sentuh, lebar penuh, sudut seragam.
+   Ukuran huruf mengikuti aturan 16px di HP di atas. */
+.kolom {
+    @apply w-full bg-slate-50 border border-slate-200 rounded-xl px-3 text-sm text-slate-800 outline-none transition-colors focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20;
+    min-height: var(--tinggi-sentuh);
+}
+
+/* Label di atas kolom isian */
+.label-kolom {
+    @apply block mb-1 text-[10px] md:text-[11px] font-bold uppercase tracking-wider text-slate-500;
+}

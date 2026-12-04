@@ -1,5 +1,6 @@
 import { Product, Transaction, User, CashFlow, Category, Division, Customer, Supplier, Purchase, StoreSettings, BankAccount, TravelAgent, TravelBookingCommission, OpenBill, VisitorLog, StockAdjustment } from "../types";
 import { ApiService } from "./api";
+import { terapkanPrinterPerangkat, tanpaKolomPerangkat, printerBawaanToko } from "../utils/printerPerangkat";
 
 // Simple Event Bus for Data Changes
 // Simple Event Bus for Data Changes
@@ -96,12 +97,24 @@ export const StorageService = {
    */
 
   // Store Settings
+  // Pengaturan printer (kertas, Bluetooth, laci kasir) disimpan PER
+  // PERANGKAT — lihat utils/printerPerangkat.ts. Di sini ditimpakan ke
+  // pengaturan toko, jadi semua layar cetak otomatis memakainya.
   getStoreSettings: async (): Promise<StoreSettings> => {
-    return await ApiService.getStoreSettings();
+    return terapkanPrinterPerangkat(await ApiService.getStoreSettings());
   },
+  /** Profil toko saja; kolom printer tidak ikut, supaya tidak menimpa bawaan toko. */
   saveStoreSettings: async (settings: StoreSettings) => {
-    await ApiService.saveStoreSettings(settings);
-    notifyListeners('settings');
+    await ApiService.saveStoreSettings(tanpaKolomPerangkat(settings) as StoreSettings);
+    notifyListeners('store_settings');
+  },
+  /** Pengaturan printer bawaan toko — dipakai perangkat yang belum diatur sendiri. */
+  getPrinterBawaanToko: async () => printerBawaanToko(await ApiService.getStoreSettings()),
+  // Sengaja tanpa notifyListeners: Pengaturan memuat ulang profil toko
+  // saat diberi tahu, dan isian profil yang belum disimpan akan hilang.
+  // Layar lain sedang tidak terbuka dan membaca ulang saat dibuka.
+  savePrinterBawaanToko: async (p: Pick<StoreSettings, 'printerType' | 'useBluetoothPrinter' | 'openCashDrawer'>) => {
+    await ApiService.saveStoreSettings(p as StoreSettings);
   },
 
 

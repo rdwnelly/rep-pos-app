@@ -13,6 +13,7 @@ import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { Download, Search, Filter, RotateCcw, X, Eye, FileText, Printer, FileSpreadsheet, UserCheck, Calendar, Trash2, Bluetooth, RefreshCw, Tag, Layers, CreditCard } from 'lucide-react';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
+import { MenuLainnya, useLayarLebar } from '../components/responsif';
 
 interface CustomerHistoryProps {
     currentUser: User | null;
@@ -97,6 +98,9 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
   // sempat terlihat sekejap sebelum melompat ke atas.
   const [visibleCount, setVisibleCount] = useDaftarBertahap(20, [selectedCustomerId, selectedCategory, groupMode, startDate, endDate, searchQuery]);
     const loadMoreRef = useRef<HTMLDivElement>(null);
+    // ≥768px: tabel. Di bawahnya: daftar kartu (tabel tidak dirender).
+    const layarMd = useLayarLebar(768);
+    const [filterHpTerbuka, setFilterHpTerbuka] = useState(false);
 
 
     // Load store settings
@@ -187,6 +191,22 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
     }, [transactions, saringan, startDate, endDate, currentUser]);
 
     const visibleTransactions = useMemo(() => filteredTransactions.slice(0, visibleCount), [filteredTransactions, visibleCount]);
+
+    // Muat 20 baris berikutnya saat penanda di ujung daftar terlihat.
+    // Efek ini sempat terhapus (commit fbf0a3e), sehingga tampilan
+    // biasa berhenti di 20 transaksi pertama. Dibuat ulang setiap jumlah
+    // tampil berubah: bila penanda masih terlihat setelah 20 baris baru
+    // masuk (daftar pendek / layar tinggi), pemuatan langsung berlanjut.
+    useEffect(() => {
+        const penanda = loadMoreRef.current;
+        if (!penanda) return;
+        const pengamat = new IntersectionObserver(
+            (entri) => { if (entri[0].isIntersecting) setVisibleCount(n => n + 20); },
+            { rootMargin: '200px' },
+        );
+        pengamat.observe(penanda);
+        return () => pengamat.disconnect();
+    }, [visibleCount, filteredTransactions.length, groupMode, layarMd, setVisibleCount]);
 
     // Grouped by Category Calculation
     const groupedTransactionsByCategory = useMemo(() => {
@@ -553,19 +573,82 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
         }
     };
 
+    /** Satu baris transaksi di HP (pengganti baris tabel 12 kolom). */
+    const barisTxHp = (
+        t: Transaction,
+        kunci: string,
+        unit?: { categoryItems: { qty: number; name: string }[]; categorySubtotal: number },
+    ) => {
+        const retur = t.type === TransactionType.RETURN;
+        const sisa = t.totalAmount - t.amountPaid;
+        const waktu = parseWaktuToko(t.createdAt || t.date);
+        const bon = (t.paymentMethod as string) === 'TEMPO' || t.paymentMethod === PaymentMethod.BON;
+        const status = retur ? 'RETUR' : t.paymentStatus === PaymentStatus.UNPAID ? 'BELUM LUNAS' : t.paymentStatus;
+        const warnaStatus = retur
+            ? 'bg-purple-50 text-purple-700 border-purple-200'
+            : t.paymentStatus === PaymentStatus.PAID
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : t.paymentStatus === PaymentStatus.PARTIAL
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200';
+        return (
+            <li key={kunci} onClick={() => setDetailTransaction(t)} className="p-2.5 flex items-start gap-2 cursor-pointer active:bg-slate-50">
+                <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-900 truncate">{t.customerName || 'Umum'}</p>
+                        <p className={`text-xs font-mono font-black shrink-0 ${retur ? 'text-purple-700' : 'text-slate-900'}`}>{formatIDR(unit ? unit.categorySubtotal : t.totalAmount)}</p>
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-mono truncate">
+                        {t.invoiceNumber || `#${t.id.substring(0, 8)}`} · {waktu.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })} {waktu.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })} · {t.cashierName}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1 text-[9px] font-extrabold">
+                        <span className="px-1.5 py-px rounded bg-slate-100 border border-slate-200 text-slate-700">{bon ? 'BON' : t.paymentMethod}</span>
+                        <span className={`px-1.5 py-px rounded border ${warnaStatus}`}>{status}{t.isReturned && !retur ? ' · ada retur' : ''}</span>
+                        {!retur && sisa > 0 && <span className="text-rose-600">Sisa {formatIDR(sisa)}</span>}
+                        {!retur && sisa > 0 && t.amountPaid > 0 && <span className="text-emerald-600 font-semibold">Dibayar {formatIDR(t.amountPaid)}</span>}
+                        {!retur && sisa < 0 && <span className="text-emerald-600 font-semibold">Kembali {formatIDR(-sisa)}</span>}
+                        {unit && <span className="text-slate-400 font-semibold">dari nota {formatIDR(t.totalAmount)}</span>}
+                    </div>
+                    {unit && (
+                        <p className="text-[10px] text-amber-900 truncate">{unit.categoryItems.map(ci => `${ci.qty}× ${ci.name}`).join(', ')}</p>
+                    )}
+                </div>
+                <div onClick={e => e.stopPropagation()} className="shrink-0">
+                    <MenuLainnya
+                        items={[
+                            { label: 'Cetak Struk (Bluetooth)', ikon: Bluetooth, onClick: () => handlePrintReceipt(t) },
+                            { label: 'Lihat Detail', ikon: Eye, onClick: () => setDetailTransaction(t) },
+                            { label: 'Hapus Transaksi', ikon: Trash2, onClick: () => handleDeleteTransaction(t.id), bahaya: true },
+                        ]}
+                    />
+                </div>
+            </li>
+        );
+    };
+
     return (
-        <div className="space-y-3 md:space-y-6 animate-fade-in p-2 md:p-0">
+        <div className="space-y-3 md:space-y-6 animate-fade-in">
             {/* Header Controls */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 pb-4">
-                <div>
-                    <h1 className="text-base md:text-2xl font-bold text-slate-800 flex items-center gap-2">
-                        <UserCheck className="text-amber-600" />
-                        Riwayat Transaksi Pelanggan
+            <div className="flex justify-between items-center gap-2 md:gap-4 border-b border-slate-200 pb-2.5 md:pb-4">
+                <div className="min-w-0">
+                    <h1 className="teks-judul-halaman flex items-center gap-2">
+                        <UserCheck className="text-amber-600 size-5 md:size-6 shrink-0" />
+                        <span className="md:hidden truncate">Riwayat Pelanggan</span>
+                        <span className="hidden md:inline">Riwayat Transaksi Pelanggan</span>
                     </h1>
-                    <p className="text-slate-500 text-sm mt-1">Lacak seluruh riwayat pembelian, status pembayaran, dan piutang pelanggan</p>
+                    <p className="hidden md:block text-slate-500 text-sm mt-1">Lacak seluruh riwayat pembelian, status pembayaran, dan piutang pelanggan</p>
                 </div>
 
-                <div className="flex flex-wrap gap-2 w-full md:w-auto">
+                {/* HP: tiga tombol ekspor masuk menu ⋯ */}
+                <MenuLainnya
+                    className="md:hidden"
+                    items={[
+                        { label: 'Print', ikon: Printer, onClick: handlePrint },
+                        { label: 'Excel', ikon: FileSpreadsheet, onClick: handleExportExcel },
+                        { label: 'CSV', ikon: Download, onClick: handleExport },
+                    ]}
+                />
+                <div className="hidden md:flex flex-wrap gap-2">
                     <button onClick={handlePrint} className="flex-1 md:flex-none items-center justify-center gap-1.5 bg-white border border-slate-300 px-3.5 py-2 rounded-xl text-slate-700 hover:bg-slate-50 transition-all flex text-xs font-medium shadow-sm">
                         <Printer size={15} /> Print
                     </button>
@@ -579,35 +662,35 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
             </div>
 
             {/* Metric Summary Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Penjualan</p>
-                        <h3 className="text-lg font-extrabold text-slate-900 mt-1">{formatIDR(totals.totalSales)}</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{filteredTransactions.length} Transaksi</p>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3.5">
+                <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Total Penjualan</p>
+                        <h3 className="text-sm md:text-lg font-extrabold text-slate-900 mt-0.5 md:mt-1 truncate">{formatIDR(totals.totalSales)}</h3>
+                        <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">{filteredTransactions.length} Transaksi</p>
                     </div>
                     <div className="max-md:hidden p-3 bg-blue-50 text-blue-600 rounded-xl shrink-0">
                         <FileText size={22} />
                     </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Terbayar (Lunas)</p>
-                        <h3 className="text-lg font-extrabold text-emerald-600 mt-1">{formatIDR(totals.totalPaid)}</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Sudah Diterima</p>
+                <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate"><span className="md:hidden">Terbayar</span><span className="hidden md:inline">Total Terbayar (Lunas)</span></p>
+                        <h3 className="text-sm md:text-lg font-extrabold text-emerald-600 mt-0.5 md:mt-1 truncate">{formatIDR(totals.totalPaid)}</h3>
+                        <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">Sudah Diterima</p>
                     </div>
                     <div className="max-md:hidden p-3 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
                         <UserCheck size={22} />
                     </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Sisa Piutang Pelanggan</p>
-                        <h3 className="text-lg font-extrabold text-rose-600 mt-1">{formatIDR(piutangSemuaWaktu.jumlah)}</h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                            {piutangSemuaWaktu.transaksi} Transaksi Belum Lunas · semua waktu
+                <div className="max-md:col-span-2 bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate"><span className="md:hidden">Sisa Piutang</span><span className="hidden md:inline">Sisa Piutang Pelanggan</span></p>
+                        <h3 className="text-sm md:text-lg font-extrabold text-rose-600 mt-0.5 md:mt-1 truncate">{formatIDR(piutangSemuaWaktu.jumlah)}</h3>
+                        <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">
+                            {piutangSemuaWaktu.transaksi} <span className="md:hidden">belum lunas</span><span className="hidden md:inline">Transaksi Belum Lunas</span> · semua waktu
                         </p>
                     </div>
                     <div className="max-md:hidden p-3 bg-rose-50 text-rose-600 rounded-xl shrink-0">
@@ -615,13 +698,13 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Pelanggan Terpilih</p>
+                <div className="max-md:hidden bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                        <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Pelanggan Terpilih</p>
                         <h3 className="text-base font-extrabold text-amber-700 mt-1 truncate max-w-[150px]">
                             {selectedCustomer ? selectedCustomer.name : 'Semua Pelanggan'}
                         </h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{customers.length} Pelanggan Terdaftar</p>
+                        <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">{customers.length} Pelanggan Terdaftar</p>
                     </div>
                     <div className="max-md:hidden p-3 bg-amber-50 text-amber-600 rounded-xl shrink-0">
                         <UserCheck size={22} />
@@ -630,9 +713,9 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
             </div>
 
             {/* Filter Controls Card */}
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
+            <div className="bg-white p-2.5 md:p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2 md:gap-3">
                 {/* Customer Selector Dropdown */}
-                <div className="relative min-w-[200px]">
+                <div className="relative max-md:w-full md:min-w-[200px]">
                     <select
                         id="customerFilter"
                         name="customerFilter"
@@ -652,8 +735,8 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     </div>
                 </div>
 
-                {/* Category Filter Dropdown */}
-                <div className="relative min-w-[170px]">
+                {/* Category Filter Dropdown — di HP dilipat di balik tombol Filter */}
+                <div className={`${filterHpTerbuka ? '' : 'max-md:hidden'} relative max-md:w-full md:min-w-[170px] max-md:order-last`}>
                     <select
                         id="categoryFilter"
                         name="categoryFilter"
@@ -674,9 +757,9 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                 </div>
 
                 {/* Date Filters */}
-                <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                    <Filter size={15} className="text-slate-400" />
-                    <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
+                <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 md:p-2.5 rounded-xl border border-slate-200 max-md:w-full">
+                    <Filter size={15} className="text-slate-400 hidden sm:block" />
+                    <span className="text-xs font-semibold text-slate-600 hidden sm:inline">Tanggal:</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
                             {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
@@ -710,7 +793,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                 </div>
 
                 {/* Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
+                <div className="relative flex-1 min-w-0 md:min-w-[200px]">
                     <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                         id="searchTransaction"
@@ -731,8 +814,21 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                     )}
                 </div>
 
+                {/* HP: unit usaha & mode kelompok dilipat di balik tombol ini */}
+                <button
+                    type="button"
+                    onClick={() => setFilterHpTerbuka(v => !v)}
+                    aria-expanded={filterHpTerbuka}
+                    className={`md:hidden tombol tombol-kecil ${filterHpTerbuka || selectedCategory || groupMode !== 'none' ? 'tombol-lembut text-amber-800' : 'tombol-kedua'}`}
+                >
+                    <Filter size={14} /> Filter
+                    {(selectedCategory ? 1 : 0) + (groupMode !== 'none' ? 1 : 0) > 0 && (
+                        <span className="ml-0.5 px-1.5 rounded-full bg-amber-600 text-white text-[10px] font-mono">{(selectedCategory ? 1 : 0) + (groupMode !== 'none' ? 1 : 0)}</span>
+                    )}
+                </button>
+
                 {/* Grouping Mode Segment Switcher */}
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+                <div className={`${filterHpTerbuka ? 'flex' : 'max-md:hidden flex'} items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 max-md:w-full max-md:order-last overflow-x-auto scrollbar-hide`}>
                     <button
                         type="button"
                         onClick={() => setGroupMode('none')}
@@ -761,18 +857,51 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
             </div>
 
             {/* Table Container */}
-            <div className="bg-white rounded-2xl shadow-sm overflow-hidden border border-slate-200">
-                <div className="p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 text-xs flex justify-between items-center">
-                    <span className="flex items-center gap-2">
+            <div className="bg-white rounded-2xl shadow-sm md:overflow-hidden border border-slate-200">
+                <div className="p-3 md:p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 text-xs flex justify-between items-center gap-2 rounded-t-2xl">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                         {groupMode === 'category' && <Tag size={16} className="text-amber-600" />}
                         {groupMode === 'method' && <CreditCard size={16} className="text-amber-600" />}
                         {groupMode === 'none' && <Layers size={16} className="text-amber-600" />}
-                        Daftar Transaksi Pelanggan ({filteredTransactions.length})
-                        {groupMode === 'category' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold">Dikelompokkan per Unit Usaha</span>}
-                        {groupMode === 'method' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold">Dikelompokkan per Metode Pembayaran</span>}
+                        <span className="md:hidden">{filteredTransactions.length} transaksi</span>
+                        <span className="hidden md:inline">Daftar Transaksi Pelanggan ({filteredTransactions.length})</span>
+                        {groupMode === 'category' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold"><span className="md:hidden">per Unit Usaha</span><span className="hidden md:inline">Dikelompokkan per Unit Usaha</span></span>}
+                        {groupMode === 'method' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold"><span className="md:hidden">per Metode</span><span className="hidden md:inline">Dikelompokkan per Metode Pembayaran</span></span>}
                     </span>
-                    <span className="text-rose-700 font-bold">Total Piutang: {formatIDR(totals.totalDebt)}</span>
+                    <span className="text-rose-700 font-bold shrink-0"><span className="md:hidden">Piutang </span><span className="hidden md:inline">Total Piutang: </span>{formatIDR(totals.totalDebt)}</span>
                 </div>
+                {!layarMd ? (
+                    <ul className="divide-y divide-slate-100">
+                        {filteredTransactions.length === 0 && (
+                            <li className="p-6 text-center text-xs text-slate-400">Tidak ada transaksi pelanggan pada rentang ini.</li>
+                        )}
+                        {groupMode === 'category' && groupedTransactionsByCategory.map(catGroup => catGroup.items.length === 0 ? null : (
+                            <React.Fragment key={catGroup.categoryName}>
+                                <li className="px-2.5 py-2 bg-amber-50 flex items-center justify-between gap-2 text-[11px] font-black text-amber-950">
+                                    <span className="truncate">🏷️ {catGroup.categoryName} · {catGroup.txCount} trx · {catGroup.totalQty} item</span>
+                                    <span className="font-mono shrink-0">{formatIDR(catGroup.totalRevenue)}</span>
+                                </li>
+                                {catGroup.items.map(({ transaction: t, categoryItems, categorySubtotal }) =>
+                                    barisTxHp(t, `${catGroup.categoryName}-${t.id}`, { categoryItems, categorySubtotal }))}
+                            </React.Fragment>
+                        ))}
+                        {groupMode === 'method' && Object.entries(groupedTransactionsByMethod).map(([groupName, groupTxs]) => groupTxs.length === 0 ? null : (
+                            <React.Fragment key={groupName}>
+                                <li className="px-2.5 py-2 bg-slate-100 flex items-center justify-between gap-2 text-[11px] font-black text-slate-900">
+                                    <span className="truncate">📁 {groupName} · {groupTxs.length} trx</span>
+                                    <span className="font-mono shrink-0">{formatIDR(groupTxs.reduce((sum, t) => sum + t.totalAmount, 0))}</span>
+                                </li>
+                                {groupTxs.map(t => barisTxHp(t, t.id))}
+                            </React.Fragment>
+                        ))}
+                        {groupMode === 'none' && visibleTransactions.map(t => barisTxHp(t, t.id))}
+                        {groupMode === 'none' && visibleTransactions.length < filteredTransactions.length && (
+                            <li className="p-4 text-center text-xs text-slate-400">
+                                <div ref={loadMoreRef}>Memuat transaksi berikutnya…</div>
+                            </li>
+                        )}
+                    </ul>
+                ) : (
                 <div className="overflow-x-auto touch-scroll">
                     <table className="w-full text-left text-xs min-w-[640px]">
                         <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider font-semibold">
@@ -1121,27 +1250,28 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                             {groupMode === 'none' && visibleTransactions.length < filteredTransactions.length && (
                                 <tr>
                                     <td colSpan={12} className="p-4 text-center text-slate-400">
-                                        <div ref={loadMoreRef}>Loading more...</div>
+                                        <div ref={loadMoreRef}>Memuat transaksi berikutnya…</div>
                                     </td>
                                 </tr>
                             )}
                         </tbody>
                     </table>
                 </div>
+                )}
             </div>
 
             {/* Detail Modal */}
             {detailTransaction && createPortal(
-                <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/40 backdrop-blur-md z-[99999] flex items-center justify-center p-4 overflow-y-auto">
-                    <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
-                        <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                            <h3 className="font-bold text-slate-800">
+                <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/40 backdrop-blur-md z-[99999] flex items-center justify-center p-2.5 md:p-4 overflow-hidden">
+                    <div className="bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col shadow-xl overflow-hidden">
+                        <div className="px-3.5 py-3 md:p-4 border-b border-slate-100 flex justify-between items-center gap-2 bg-slate-50 shrink-0">
+                            <h3 className="font-bold text-sm md:text-base text-slate-800 truncate">
                                 Detail Transaksi {detailTransaction.invoiceNumber ? `(${detailTransaction.invoiceNumber})` : `#${detailTransaction.id.substring(0, 8)}`}
                             </h3>
-                            <button onClick={() => setDetailTransaction(null)}><X size={20} className="text-slate-400" /></button>
+                            <button onClick={() => setDetailTransaction(null)} aria-label="Tutup" className="shrink-0 p-1"><X size={18} className="text-slate-400" /></button>
                         </div>
-                        <div className="p-3 md:p-6 max-h-[70vh] overflow-y-auto">
-                            <div className="grid grid-cols-2 gap-4 mb-3 md:mb-6 text-sm">
+                        <div className="p-3 md:p-6 flex-1 min-h-0 overflow-y-auto text-xs md:text-sm">
+                            <div className="grid grid-cols-2 gap-2.5 md:gap-4 mb-3 md:mb-6 text-xs md:text-sm">
                                 <div>
                                     <span className="text-slate-500 block text-xs">Waktu Transaksi</span>
                                     <span className="font-medium text-slate-900">
@@ -1319,32 +1449,32 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
                                 })()}
                             </div>
                         </div>
-                        <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center flex-wrap gap-2">
+                        <div className="p-3 md:p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center flex-wrap gap-2 shrink-0">
                             <button
                                 onClick={() => handleDeleteTransaction(detailTransaction.id)}
-                                className="bg-rose-50 border border-rose-200 text-rose-600 px-3.5 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 hover:bg-rose-100 transition-colors"
+                                className="bg-rose-50 border border-rose-200 text-rose-600 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 hover:bg-rose-100 transition-colors"
                                 title="Hapus Transaksi Ini"
                             >
-                                <Trash2 size={16} /> Hapus Transaksi
+                                <Trash2 size={14} className="md:size-4" /> Hapus Transaksi
                             </button>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="flex flex-wrap gap-1.5 md:gap-2">
                                 {detailTransaction.type !== TransactionType.RETURN && (
                                     <button
                                         onClick={() => setTambahPesananTx(detailTransaction)}
-                                        className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-3.5 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 hover:bg-indigo-100 transition-colors"
+                                        className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 hover:bg-indigo-100 transition-colors"
                                         title="Reopen transaksi untuk menambah pesanan barang baru"
                                     >
-                                        <RefreshCw size={16} /> Tambah Pesanan
+                                        <RefreshCw size={14} className="md:size-4" /> Tambah Pesanan
                                     </button>
                                 )}
                                 <button
                                     onClick={() => handlePrintReceipt(detailTransaction)}
-                                    className="bg-emerald-600 text-white border border-emerald-700 px-3.5 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5 hover:bg-emerald-700 transition-colors shadow-xs"
+                                    className="bg-emerald-600 text-white border border-emerald-700 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 hover:bg-emerald-700 transition-colors shadow-xs"
                                     title="Cetak Langsung Struk Thermal Bluetooth (Tanpa Popup Konfirmasi)"
                                 >
-                                    <Bluetooth size={16} /> Struk BT
+                                    <Bluetooth size={14} className="md:size-4" /> Struk BT
                                 </button>
-                                <button onClick={() => setDetailTransaction(null)} className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-bold">Tutup</button>
+                                <button onClick={() => setDetailTransaction(null)} className="bg-primary text-white px-3 py-1.5 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-bold">Tutup</button>
                             </div>
                         </div>
                     </div>

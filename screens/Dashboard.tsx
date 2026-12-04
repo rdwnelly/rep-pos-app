@@ -11,7 +11,8 @@ import {
   User as UserIcon, Store, Activity, ArrowRight, Filter
 } from 'lucide-react';
 import { StorageService } from '../services/storage';
-import { formatIDR, formatNumber, exportToExcel, exportToCSV, formatDate, toCanonicalDay, parseWaktuToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, awalHariToko, akhirHariToko, tambahHari, hariToko } from '../utils';
+import { formatIDR, formatIDRRingkas, formatNumber, exportToExcel, exportToCSV, formatDate, toCanonicalDay, parseWaktuToko, STORE_TIME_ZONE, bagianWaktuToko, waktuToko, awalHariToko, akhirHariToko, tambahHari, hariToko } from '../utils';
+import { hitungMetrikPenjualan } from '../utils/labaRugi';
 import { generatePrintDashboard } from '../utils/printHelpers';
 import { Transaction, Product, CartItem, User, TransactionType, PaymentMethod, PaymentStatus, StoreSettings } from '../types';
 import { useData } from '../hooks/useData';
@@ -194,13 +195,18 @@ export const Dashboard: React.FC = () => {
         if (Array.isArray(t.items)) {
           t.items.forEach(item => {
             totalItemsSold += item.qty;
-            totalHppCost += ((item.hpp || 0) * item.qty);
           });
         }
       }
     });
 
     const netRevenue = grossSales - returnsAmount;
+    // HPP diambil dari modul yang sama dengan Berita Acara (utils/labaRugi.ts):
+    // HPP barang yang DIRETUR dikurangkan, karena barangnya kembali ke stok.
+    // Dulu tidak — sehingga setiap retur membuat estimasi laba kotor terlalu
+    // kecil sebesar HPP barangnya. Penjualan bersih di sini sudah benar
+    // (totalAmount setelah diskon), jadi hanya HPP yang diganti.
+    totalHppCost = hitungMetrikPenjualan(filteredTxs).totalHppCost;
     const grossProfit = netRevenue - totalHppCost;
     const grossProfitMargin = netRevenue > 0 ? (grossProfit / netRevenue) * 100 : 0;
     const avgBasketSize = filteredTxs.length > 0 ? netRevenue / filteredTxs.length : 0;
@@ -469,7 +475,7 @@ export const Dashboard: React.FC = () => {
       { 'Indikator Kinerja Bisnis': 'Omzet Penjualan Bersih', 'Nilai': kpiMetrics.netRevenue, 'Satuan / Keterangan': 'Rupiah' },
       { 'Indikator Kinerja Bisnis': 'Total HPP (Modal Pokok)', 'Nilai': kpiMetrics.totalHppCost, 'Satuan / Keterangan': 'Rupiah' },
       { 'Indikator Kinerja Bisnis': 'Estimasi Laba Kotor', 'Nilai': kpiMetrics.grossProfit, 'Satuan / Keterangan': 'Rupiah' },
-      { 'Indikator Kinerja Bisnis': 'Gross Profit Margin', 'Nilai': `${kpiMetrics.grossProfitMargin.toFixed(1)}%`, 'Satuan / Keterangan': 'Persentase' },
+      { 'Indikator Kinerja Bisnis': 'Gross Profit Margin', 'Nilai': `${formatNumber(kpiMetrics.grossProfitMargin, 1)}%`, 'Satuan / Keterangan': 'Persentase' },
       { 'Indikator Kinerja Bisnis': 'Total Transaksi', 'Nilai': kpiMetrics.totalTransactions, 'Satuan / Keterangan': 'Struk' },
       { 'Indikator Kinerja Bisnis': 'Rata-rata Belanja (AOV)', 'Nilai': kpiMetrics.avgBasketSize, 'Satuan / Keterangan': 'Rupiah / Transaksi' },
       { 'Indikator Kinerja Bisnis': 'Item Terjual', 'Nilai': kpiMetrics.totalItemsSold, 'Satuan / Keterangan': 'Unit' },
@@ -694,7 +700,7 @@ export const Dashboard: React.FC = () => {
           hint={`${formatNumber(kpiMetrics.totalTransactions)} Trx \u2022 ${formatNumber(kpiMetrics.totalItemsSold)} Unit`}
         />
         <StatTile
-          label={`Laba Kotor ${kpiMetrics.grossProfitMargin.toFixed(0)}%`}
+          label={`Laba Kotor ${formatNumber(kpiMetrics.grossProfitMargin, 0)}%`}
           value={formatIDR(kpiMetrics.grossProfit)}
           icon={Percent}
           tone="greenSoft"
@@ -769,7 +775,7 @@ export const Dashboard: React.FC = () => {
                   tick={{ fontSize: 10, fill: '#64748b' }}
                   axisLine={false}
                   tickLine={false}
-                  tickFormatter={(val) => val >= 1000000 ? `${(val / 1000000).toFixed(1)}jt` : `${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={(val) => formatIDRRingkas(val)}
                 />
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <Tooltip
@@ -878,7 +884,7 @@ export const Dashboard: React.FC = () => {
                     style={{ width: `${Math.min(100, cat.share)}%` }}
                   />
                 </div>
-                <div className="text-right text-[10px] text-slate-400 font-mono">{cat.share.toFixed(1)}% dari total omzet</div>
+                <div className="text-right text-[10px] text-slate-400 font-mono">{formatNumber(cat.share, 1)}% dari total omzet</div>
               </div>
             ))}
           </div>

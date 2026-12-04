@@ -6,7 +6,7 @@ import { buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, R
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { TransactionType, UserRole, User } from '../types';
-import { formatIDR, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
+import { formatIDR, formatNumber, exportToCSV, exportToExcel, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
 import { Download, Search, Filter, RotateCcw, X, ArrowUpDown, ArrowUp, ArrowDown, FileSpreadsheet, ShoppingBag, Printer, Calendar, Folder, Layers } from 'lucide-react';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { SortIcon } from '../components/SortIcon';
@@ -1114,7 +1114,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
                                     ) : (
                                         modalCategoryProducts.map((prod, idx) => {
                                             const contribPct = modalCategoryTotals.totalRevenue > 0
-                                                ? ((prod.totalRevenue / modalCategoryTotals.totalRevenue) * 100).toFixed(1)
+                                                ? formatNumber(((prod.totalRevenue / modalCategoryTotals.totalRevenue) * 100), 1)
                                                 : '0';
 
                                             return (

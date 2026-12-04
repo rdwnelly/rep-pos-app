@@ -241,11 +241,25 @@ Setiap produk mendukung 4 tingkatan harga:
 
 #### Fitur Barcode
 
-- **Auto-generate Barcode**: Buat barcode dari SKU produk
-- **Batch Printing**: Cetak barcode untuk multiple produk
-- **Custom Layout**: Atur layout label barcode
-- **Preview**: Lihat preview sebelum cetak
-- **Format**: Support berbagai format barcode (Code128, EAN13, dll)
+Menu **Cetak Barcode** (admin, owner, superadmin). Logikanya di
+`utils/labelBarcode.ts`, diuji di `tests/label-barcode.ts`.
+
+- **Isi barcode = SKU persis**, jadi label langsung terbaca di Kasir.
+  SKU 13 digit yang sah dicetak sebagai EAN-13, 8 digit sah sebagai
+  EAN-8 (kode kemasan pabrik), selain itu CODE128.
+- **Ukuran kertas nyata (mm)**: gulungan thermal 50×30, 40×30, 58×40,
+  2 kolom 33×15; lembar stiker A4 isi 65, 40, 24, 21; atau ukuran kustom.
+- **Quiet zone** ≥10 modul di kiri-kanan barcode, dan peringatan bila
+  batang terlalu rapat/pendek untuk ukuran label yang dipilih.
+- **SKU bermasalah ditolak** sebelum dicetak: kosong, berspasi di tepi,
+  huruf tak didukung, atau sama dengan produk lain.
+- **Isi label bisa diatur**: nama, harga & satuan, kode, garis bantu potong.
+- **Lewati label terpakai** pada lembar A4 yang sebagian sudah dipakai.
+- **Pratinjau** halaman pertama persis seperti hasil cetak.
+- **Jumlah = stok** per produk atau sekaligus; batas 500 label per produk,
+  2.000 sekali cetak.
+- Pengaturan ukuran dan isi label diingat per perangkat.
+- Cetak lewat iframe, tidak terhalang pemblokir popup.
 
 ### 4. Tracking HPP & Profit
 
@@ -514,14 +528,12 @@ Fitur penghapusan pembelian yang aman:
 - **Flag Original**: Pembelian original ditandai "(Ada Retur)"
 - **Return Note**: Input catatan alasan retur ke supplier
 
-#### Riwayat Retur
+#### Melihat Retur
 
-- **Transaction Returns**: Lihat semua retur penjualan
-- **Purchase Returns**: Lihat semua retur pembelian
-- **Link Navigation**: Klik untuk lihat transaksi/pembelian induk
-- **Detail Items**: Lihat detail item yang diretur
-- **Search Item**: Pencarian pada kolom 'Barang Diretur'
-- **View Notes**: Lihat catatan alasan retur di detail riwayat
+Menu terpisah "Riwayat Retur" sudah dihapus. Retur penjualan tampil di
+menu Riwayat Transaksi dengan label **RETUR**, dan bisa disaring lewat
+pilihan status "↩️ Hanya Retur". Totalnya masuk ke baris Retur Penjualan di
+Laporan Bulanan dan Berita Acara.
 
 ### 9. Cicilan/Installments Tracking
 
@@ -714,25 +726,27 @@ Dipakai oleh layar lain, bukan dikelola sendiri:
 
 ### 1. Profil Toko
 
-**Kustomisasi informasi toko**
+Pengaturan → Profil Toko (Admin, Owner, Superadmin). Komponen
+`components/ProfilToko.tsx`, aturan isian di `utils/profilToko.ts`
+(diuji di `tests/profil-toko.ts`).
 
-#### Informasi yang Dapat Diatur
-
-- **Nama Toko**: Nama bisnis
-- **Alamat**: Alamat lengkap toko
-- **Nomor Telepon**: Kontak toko
-- **Jargon/Tagline**: Slogan toko
-- **Footer Message**: Pesan di footer struk
-- **Notes**: Catatan tambahan
-
-#### Visibility Settings
-
-Toggle show/hide untuk:
-
-- Show Address
-- Show Phone
-- Show Jargon
-- Show Bank Account
+- **Empat bagian**: Identitas (nama, slogan, logo), Alamat & Kontak
+  (alamat berbaris, telepon/WA, Instagram, TikTok), Isi Struk (info
+  rekening, pesan penutup), dan Catatan Internal (tidak pernah tercetak).
+- **Sakelar "Tampil di struk"** di sebelah setiap isian yang tercetak.
+- **Pratinjau struk langsung** memakai pembuat struk yang sama dengan Kasir,
+  mengikuti ukuran kertas di Pengaturan Cetak.
+- **Pemeriksaan sebelum simpan**: nama wajib; nomor WA harus dikenali (ada
+  tautan uji ke WhatsApp); akun Instagram/TikTok dirapikan jadi `@nama`
+  (boleh tempel tautan profil); peringatan bila baris lebih panjang dari
+  lebar struk (32/48 karakter) atau berisi karakter yang tidak tercetak di
+  printer Bluetooth (kutip miring, tanda pisah, emoji). Kutip miring dan
+  tanda pisah otomatis diganti versi biasa saat disimpan.
+- **Slogan dan pesan penutup** dipakai di struk browser dan Bluetooth.
+  Bila kosong, struk memakai kalimat bawaan ("Terima kasih atas kunjungan
+  Anda." dan "Papua Punya Cerita, Kami Sajikan dalam Rasa").
+- Status simpan tampil di halaman (tanpa pop-up), termasuk penanda
+  "ada perubahan yang belum disimpan".
 
 ### 2. Bank & E-Wallet
 
@@ -761,7 +775,20 @@ Toggle show/hide untuk:
 
 ### 3. Pengaturan Cetak (Print Settings)
 
-**Konfigurasi layout struk**
+**Konfigurasi layout struk — PER PERANGKAT**
+
+Jenis kertas (58 mm / 80 mm / A4), printer Bluetooth, dan laci kasir
+disimpan di perangkat masing-masing (`utils/printerPerangkat.ts`), jadi
+HP kasir di cafe dan laptop kantor bisa memakai printer berbeda.
+Tersimpan otomatis, tanpa tombol Simpan, dan bisa diatur semua peran.
+
+- Perangkat yang belum diatur memakai **bawaan toko** (dari server). Semua
+  perangkat lama otomatis termasuk di sini, jadi tidak ada yang berubah.
+- **Pakai bawaan toko**: hapus pengaturan sendiri di perangkat ini.
+- **Jadikan bawaan toko** (Admin/Owner/Superadmin): pengaturan perangkat
+  ini menjadi bawaan untuk perangkat yang belum diatur.
+- Menyimpan Profil Toko tidak pernah mengubah bawaan printer toko.
+- Diuji di `tests/printer-perangkat.ts` dan `tests/emulator-printer.ts`.
 
 #### Tipe Printer Support
 

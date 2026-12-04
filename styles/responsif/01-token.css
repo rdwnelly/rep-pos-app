@@ -1,0 +1,33 @@
+/* ==========================================================================
+   01 · TOKEN — angka dasar yang dipakai bersama
+   ==========================================================================
+   Ubah angka di sini, semua komponen ikut. Nilai dalam px sengaja TIDAK
+   ikut mengecil bersama font dasar HP (lihat 02-dasar.css), karena jari
+   pengguna tidak ikut mengecil.
+   ========================================================================== */
+
+:root {
+    /* Tinggi minimum sasaran sentuh (tombol, item menu). Panduan Android
+       48dp / Apple 44pt; 40px masih nyaman untuk tombol yang berjajar. */
+    --tinggi-sentuh: 40px;
+    --tinggi-sentuh-kecil: 32px;
+
+    /* Lengkung sudut */
+    --radius-tombol: 0.75rem;
+    --radius-kartu: 1rem;
+
+    /* Jarak antarbagian halaman */
+    --jarak-bagian: 0.75rem;
+
+    /* Tinggi bilah navigasi bawah HP (components/BottomNav.tsx) */
+    --tinggi-nav-bawah: 56px;
+}
+
+@media screen and (min-width: 768px) {
+    :root {
+        --tinggi-sentuh: 38px;
+        --tinggi-sentuh-kecil: 30px;
+        --radius-kartu: 1rem;
+        --jarak-bagian: 1.5rem;
+    }
+}

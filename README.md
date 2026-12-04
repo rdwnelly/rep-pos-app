@@ -1,199 +1,137 @@
 # KASIR RELY
 
-Aplikasi kasir (POS) oleh **RELY STUDIO**, diterapkan di **Yaswar Cafe & Toko Souvenir**, Yayasan Rumah Etnik Papua — Sorong, Papua Barat Daya.
+**Sistem kasir, pembukuan, dan operasional toko berbasis web.**
 
-Satu aplikasi web yang dipakai kasir di depan pelanggan sekaligus jadi pembukuan: penjualan, stok, piutang/BON, pembelian, arus kas, komisi mitra agen, dan laporan bulanan.
+> **© RELY STUDIO — Milik pribadi. Hak cipta dilindungi.**
+> Ini **bukan** perangkat lunak sumber terbuka. Kode dapat dilihat, tetapi
+> **tidak boleh disalin, dipakai, diubah, di-deploy, atau didistribusikan**
+> tanpa izin tertulis dari pemilik. Lihat [LICENSE](LICENSE).
+>
+> *Private property. All rights reserved. Not open source — see [LICENSE](LICENSE).*
 
 ---
 
-## Teknologi
+## Identitas Aplikasi
 
 | | |
 |---|---|
-| Framework | Next.js 16 (App Router, **Turbopack**) |
-| UI | React 19, Tailwind CSS 3, lucide-react |
-| Bahasa | TypeScript 5.8, `strict: true` |
-| Database & Auth | **Firebase Firestore + Firebase Authentication** |
-| Sisi server | Firebase Admin SDK (hanya untuk custom claims) |
-| Grafik & ekspor | Recharts, SheetJS (xlsx), jsPDF, html2canvas |
-
-Tidak ada MySQL, tidak ada Express, tidak ada Sequelize, dan tidak ada folder `server/`. Semuanya pernah ada dan sudah dihapus dari repo ini.
-
-## Arsitektur
-
-```
-Komponen layar (screens/)
-        │  useData(fetcher, deps, entitas)     hooks/useData.ts
-        ▼
-StorageService                                 services/storage.ts
-        │  (lapisan tipis + notifikasi perubahan)
-        ▼
-FirestoreService                               services/firestore.ts
-        │  SDK Firebase (web)
-        ▼
-Firestore  ──  persistence IndexedDB aktif, tulisan diantre saat offline
-```
-
-Hampir seluruh aplikasi berjalan di browser. `app/api/` hanya memuat **satu** route, yaitu `admin/set-role`, yang butuh Admin SDK karena custom claim tidak bisa diset dari klien. `proxy.ts` (middleware Next.js 16) memverifikasi ID token Firebase untuk semua `/api/*`.
-
-### Hak akses ditegakkan di Firestore Rules
-
-Tidak ada backend yang memvalidasi, jadi [`firestore.rules`](./firestore.rules) adalah satu-satunya penjaga. Dua hal yang wajib dipahami sebelum menulis query:
-
-1. **Rules bukan filter.** Query yang berpotensi mengembalikan dokumen yang tidak boleh dibaca ditolak **seluruhnya**. Karena kasir hanya boleh membaca transaksinya sendiri, query mereka wajib menyertakan `where('cashierId','==',uid)`. Lihat `scopedToSelf()` di `services/firestore.ts`.
-2. **Peran dibaca dari custom claim** `request.auth.token.role`, bukan dari dokumen `users` — agar tidak ada document read tambahan di setiap operasi. Ada fallback ke dokumen `users/{uid}` selama masa transisi; hapus setelah semua akun punya claim.
-
-## Peran
-
-| Peran | Ringkas |
-|---|---|
-| `SUPERADMIN` | Semua akses, termasuk kelola user dan hapus data |
-| `OWNER` | Seperti admin, plus boleh menghapus transaksi/pembelian/arus kas |
-| `ADMIN` | Kelola data master, lihat semua laporan |
-| `CASHIER` | POS; hanya melihat transaksi miliknya sendiri |
-| `GUDANG` | Produk dan penyesuaian stok; tidak boleh menyentuh data pelanggan |
-
-**Tidak ada kredensial default.** Akun dibuat SUPERADMIN lewat menu Pengaturan → User, yang mendaftarkannya ke Firebase Authentication lalu menyimpan profilnya di `users/{uid}`. Password dikelola sepenuhnya Firebase Auth dan **tidak pernah** disimpan di Firestore (ditolak rules).
-
-## Layar
-
-`dashboard` · `pos` · `products` · `transactions` · `finance` · `customer_history` · `travel_commission` · `real_stock_check` · `sold_items` · `transfer_history` · `return_history` · `monthly_report` · `backdate_entry` · `berita-acara` · `barcode` · `settings` · `about`
-
-Semua dipilih dan dirender oleh [`app/(protected)/layout.tsx`](./app/%28protected%29/layout.tsx). Hanya POS yang diimpor statis; sisanya `next/dynamic` agar membuka `/pos` tidak ikut mengunduh Finance, Laporan Bulanan, jsPDF, dan Recharts.
-
-## Koleksi Firestore
-
-`products` · `categories` · `divisions` · `customers` · `suppliers` · `banks` · `transactions` · `purchases` · `cashflow` · `stock_adjustments` · `travel_agents` · `travel_commissions` · `berita_acara_archives` · `store_settings` · `users`
-
-> `open_bills` punya aturan di `firestore.rules` tapi **tidak dipakai** — bon terbuka disimpan di `localStorage` perangkat kasir. Aturannya sisa dari rencana lama.
-
-### Format tanggal itu kontrak, bukan preferensi
-
-Field `date` **wajib** `"YYYY-MM-DD HH:mm:ss"` pada zona waktu toko (`Asia/Jayapura`). Pakai `toCanonicalDate()` dari [`utils.ts`](./utils.ts); jangan pernah menyimpan `new Date().toISOString()`.
-
-Alasannya: Firestore membandingkan string mentah. Spasi (`0x20`) lebih kecil daripada `T` (`0x54`), jadi mencampur kedua format membuat query rentang tanggal mengembalikan baris yang salah **tanpa error apa pun**. Untuk batas rentang pakai `dayRangeBounds()` — batas atas harus `" 23:59:59"`, karena `"2026-10-31 08:00:00" <= "2026-10-31"` bernilai `false` dan akan membuang seluruh hari terakhir.
-
-## Menjalankan di lokal
-
-Butuh Node.js 20.9+ (syarat Next.js 16) dan satu proyek Firebase (Firestore + Authentication email/password aktif).
-
-```bash
-npm install
-cp .env.local.example .env.local   # isi dengan konfigurasi Firebase Anda
-npm run dev                        # http://localhost:3001
-```
-
-```bash
-npm run build     # build produksi
-npm run start     # jalankan hasil build di :3001
-npm run lint      # ESLint 9 (flat config di eslint.config.mjs)
-```
-
-### Variabel environment
-
-`.env.local` — konfigurasi Firebase sisi klien (nilai-nilai ini memang terkirim ke browser, bukan rahasia):
-
-```
-NEXT_PUBLIC_FIREBASE_API_KEY
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-NEXT_PUBLIC_FIREBASE_PROJECT_ID
-NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
-NEXT_PUBLIC_FIREBASE_APP_ID
-```
-
-Untuk route `admin/set-role` dan skrip pemeliharaan, Admin SDK butuh kredensial service account — **salah satu**:
-
-```
-FIREBASE_SERVICE_ACCOUNT_JSON=<seluruh isi JSON>     # untuk server produksi
-GOOGLE_APPLICATION_CREDENTIALS=/path/di/luar/repo.json  # untuk di laptop
-```
-
-> Jangan pernah menaruh file service account di dalam folder project. `.gitignore` sudah memblokir pola `*serviceAccount*.json` dan `*-adminsdk-*.json`, tapi simpan di luar repo.
-
-## Deploy
-
-Urutannya penting.
-
-```bash
-# 1. Rules & indeks Firestore
-npx firebase-tools login
-npx firebase-tools deploy --only firestore:rules,firestore:indexes --project <project-id>
-```
-
-Tunggu indeks berstatus **Enabled** di Firebase Console → Firestore → Indexes. Selama masih *Building*, query piutang dan riwayat akan gagal.
-
-```bash
-# 2. Aplikasi (host Node.js mana pun yang bisa menjalankan Next.js)
-npm run build && npm run start
-```
-
-**Wajib HTTPS.** Service worker hanya terdaftar di secure context, jadi di atas HTTP murni seluruh kemampuan offline mati tanpa pesan error.
-
-## Offline & PWA
-
-Kasir harus tetap bisa melayani saat internet mati — ini kebutuhan nyata di Sorong, bukan fitur tambahan.
-
-- **Tulisan diantre Firestore sendiri** ke IndexedDB, lalu terkirim saat jaringan kembali.
-- Promise `commit()` Firestore **baru selesai setelah server mengakui**, jadi `await` biasa akan menggantung saat offline. Jalur tulis yang dipicu kasir memakai `queueWrite()` dari [`services/syncStatus.ts`](./services/syncStatus.ts) supaya struk tetap tercetak dan keranjang bisa direset. **Jangan** `await` commit langsung di jalur kasir.
-- Sidebar menampilkan **"N data menunggu terkirim"** dan tombol merah bila ada yang gagal. Antrean sisa sesi sebelumnya dideteksi lewat `waitForPendingWrites()`.
-- Kerangka aplikasi di-cache [`public/sw.js`](./public/sw.js), ditulis manual — `next-pwa` adalah plugin webpack dan **menggagalkan build** di Turbopack. Service worker sengaja tidak menyentuh Firestore, Firebase Auth, maupun `/api/*`.
-
-## Skrip pemeliharaan
-
-Semua butuh kredensial Admin SDK. Perilaku default-nya **berbeda** — perhatikan sebelum menjalankan:
-
-| Skrip | Default |
-|---|---|
-| `normalize-dates.mjs` | hanya melaporkan; menulis dengan `--apply` |
-| `audit-users.mjs` | hanya melaporkan; menulis hanya dengan `--delete-orphan` / `--link-orphan` |
-| `set-custom-claims.mjs` | **langsung menulis**; pakai `--dry-run` untuk melihat rencananya dulu |
-
-```bash
-export GOOGLE_APPLICATION_CREDENTIALS=~/rep-secrets/sa.json
-
-node scripts/set-custom-claims.mjs            # isi claim `role` dari dokumen users
-node scripts/set-custom-claims.mjs --dry-run
-
-node scripts/audit-users.mjs                  # cari akun Auth tanpa dokumen Firestore
-node scripts/audit-users.mjs --email=staf@rep.id
-node scripts/audit-users.mjs --delete-orphan=<UID>
-
-node scripts/normalize-dates.mjs              # samakan format field `date`
-node scripts/normalize-dates.mjs --apply
-```
-
-`audit-users.mjs` juga melaporkan dokumen `users` yang masih menyimpan field `password` dari versi lama — field itu perlu dibersihkan.
-
-## Yang perlu diketahui sebelum melanjutkan
-
-Catatan jujur, bukan daftar keinginan:
-
-- **Stok masih bisa minus.** Validasi stok hanya di klien, dan `applyTransactionStock` memakai `increment()` yang atomik tapi tanpa membaca ulang stok. Dua kasir yang bersamaan bisa menjual melebihi stok. Perlu `runTransaction` atau Cloud Function.
-- **Total transaksi tidak diverifikasi per item.** Firestore Rules tidak bisa melakukan loop, jadi `subtotal == Σ(harga × qty)` mustahil diperiksa di rules. Yang ditegakkan hanya konsistensi antar-field skalar, tipe data, tanda, dan atribusi kasir. Verifikasi penuh butuh Cloud Function.
-- **7 layar masih membaca koleksi penuh** lewat `getTransactions()` — `Finance`, `MonthlyReport`, `SoldItems`, `CustomerHistory`, `ReturnHistory`, `TransferHistory`, dan `berita-acara`. Baru Dashboard yang memakai query berbatas. Penghambatnya: ada 21 titik yang me-resolve dokumen terkait dari array di memori (18 di `Finance.tsx`), misalnya `transactions.find(t => t.id === item.originalTransactionId)` — begitu daftarnya dibatasi tanggal, semua itu mengembalikan `undefined`. Perbaiki dengan pencarian per-id lebih dulu.
-- **Tidak ada test otomatis di repo.** `npm run lint` melaporkan ~201 temuan, semuanya utang kualitas lama (aturan react-hooks, entitas HTML, `<img>` mentah), bukan error build.
-- **`Finance.tsx` 4.820 baris** dengan 56 `useState`. Perubahan di sana perlu hati-hati.
-
-## Dokumen lain
-
-- **[FITUR_APLIKASI.md](./FITUR_APLIKASI.md)** — katalog fitur per layar, berguna untuk serah terima staf dan lampiran proposal.
-- **[firestore.rules](./firestore.rules)** — aturan hak akses yang sebenarnya berlaku.
-
-Sepuluh dokumen lama yang mendokumentasikan arsitektur MySQL/Express/Docker sudah dihapus; kalau membutuhkannya, berkasnya masih ada di history git.
+| **Nama aplikasi** | KASIR RELY |
+| **Versi** | 0.2.2 |
+| **Jenis** | Aplikasi web kasir (Point of Sale) & pembukuan toko — dapat dipasang sebagai aplikasi (PWA) |
+| **Pengembang & pemilik** | **RELY STUDIO** — Application & Web Development |
+| **Status kepemilikan** | **Milik pribadi**, tertutup (*proprietary*). Tidak dijual bebas dan tidak berlisensi terbuka |
+| **Diterapkan di** | Yaswar Cafe & Toko Souvenir, Yayasan Rumah Etnik Papua — Sorong, Papua Barat Daya (atas izin pemilik) |
+| **Bahasa antarmuka** | Bahasa Indonesia |
+| **Mata uang** | Rupiah (IDR) |
+| **Zona waktu operasional** | WIT — Waktu Indonesia Timur (UTC+9) |
+| **Kontak pemilik** | [github.com/rdwnelly](https://github.com/rdwnelly) |
 
 ---
 
-**KASIR RELY** — dikembangkan oleh **RELY STUDIO** (Application & Web Development) · [github.com/rdwnelly](https://github.com/rdwnelly)
+## Spesifikasi Teknis
 
-## Integrasi PORTAL REP
+| Komponen | Spesifikasi |
+|---|---|
+| Platform | Aplikasi web progresif (PWA), berjalan di peramban modern |
+| Kerangka kerja | Next.js 16 · React 19 |
+| Bahasa pemrograman | TypeScript (mode ketat) |
+| Tampilan | Tailwind CSS · ikon lucide · tata letak responsif HP–tablet–laptop |
+| Basis data | Google Firebase Cloud Firestore (awan) |
+| Autentikasi | Firebase Authentication (email & kata sandi) |
+| Hak akses | Berbasis peran, ditegakkan langsung di server basis data |
+| Mode luring (*offline*) | Transaksi tetap bisa dicatat saat internet putus, lalu dikirim otomatis saat jaringan kembali |
+| Grafik & laporan | Grafik interaktif · ekspor Excel, CSV, dan PDF |
+| Pencetakan | Printer thermal Bluetooth (ESC/POS) kertas **58 mm** dan **80 mm** · cetak via peramban · label barcode |
+| Berbagi | Laporan & struk dapat dikirim lewat WhatsApp |
 
-Endpoint untuk portal yayasan (kontrak lengkap: `docs/KONTRAK_INTEGRASI.md` di repo `portal-rep`):
+### Perangkat yang didukung
 
-| Endpoint | Pemanggil | Fungsi |
-| :--- | :--- | :--- |
-| `GET /api/portal/summary?period=TODAY\|THIS_WEEK\|THIS_MONTH` | server portal (secret) | penjualan bersih, jumlah transaksi, produk terlaris, stok menipis (< 10), tren |
-| `POST /api/portal/sso/ticket` | server portal (secret) | tiket masuk otomatis sekali pakai (60 detik) untuk email yang punya akun POS |
-| `POST /api/portal/sso/redeem` + halaman `/sso` | browser | tukar tiket → custom token → login |
+| Perangkat | Keterangan |
+|---|---|
+| HP Android / iPhone | Tampilan khusus layar kecil untuk staf (daftar ringkas, tombol besar, menu ⋯) |
+| Tablet | Tampilan kasir dan tabel laporan |
+| Laptop / PC | Tampilan lengkap untuk admin dan pemilik |
+| Printer struk | Thermal Bluetooth 58/80 mm — pengaturan printer disimpan per perangkat |
 
-Environment: `PORTAL_INTEGRATION_SECRET` (≥ 32 karakter, sama dengan `INTEGRATION_POS_SECRET` di portal) dan `FIREBASE_SERVICE_ACCOUNT_JSON`. Jika secret kosong, seluruh endpoint integrasi menolak permintaan.
+---
+
+## Modul & Fitur
+
+### 1. Operasional Harian
+- **Kasir (POS)** — pencarian & pemindaian barcode produk, keranjang, diskon (nominal/persen), pembayaran **Tunai, Transfer, QRIS, dan BON (tempo)**, cetak struk, pesanan tambahan (*open bill*).
+- **Data Pengunjung** — pencatatan tamu/wisatawan (dewasa & anak, kanal langsung / agen perjalanan / OTA), visualisasi dan laporan resmi.
+- **Berita Acara & Laporan Setoran Sesi** — rekap setoran kasir per sesi, akun biaya, dokumen A4 resmi, arsip, kirim via WhatsApp / unduh PDF.
+- **Transaksi Susulan** — pencatatan transaksi yang terlewat (dengan alasan wajib dan penanda khusus).
+
+### 2. Transaksi & Pelanggan
+- **Riwayat Transaksi** — saring per tanggal, kasir, unit usaha, metode bayar, dan status; kelompokkan per unit usaha atau per metode; cetak ulang struk; retur.
+- **Piutang Pelanggan (BON)** — daftar BON per pelanggan, pelunasan sekali ketuk, cicilan, riwayat pembayaran, batas maksimal BON.
+- **Riwayat Transaksi Pelanggan** — riwayat belanja dan status pembayaran per pelanggan.
+
+### 3. Produk & Stok
+- **Produk** — data produk, kategori/unit usaha, harga jual, kalkulator HPP (modal), batas stok.
+- **Pengecekan Stok** — stock opname dan penyesuaian stok.
+- **Barang Terjual** — rekap barang terjual per periode.
+- **Cetak Barcode** — label barcode produk siap cetak.
+
+### 4. Keuangan & Laporan
+- **Dashboard** — ringkasan penjualan, tren, dan kinerja usaha.
+- **Keuangan** — arus kas (masuk/keluar), laba rugi, kas manual, pembelian & utang supplier.
+- **Laporan Bulanan** — periode tutup buku (tanggal 18–17) atau kalender, laba rugi, pendapatan per unit usaha, rekap piutang, arus kas & beban operasional, rekap harian, dokumen Berita Acara bulanan.
+- **Komisi Agen** — perhitungan komisi mitra agen perjalanan / pemandu, target dan bonus.
+- **Riwayat Transfer** — riwayat pembayaran lewat bank dan e-wallet beserta buktinya.
+
+### 5. Sistem
+- **Pengaturan** — profil toko (nama, slogan, logo pada struk), rekening bank, pengguna & peran, printer per perangkat.
+- **Tentang Aplikasi** — identitas aplikasi dan yayasan.
+
+---
+
+## Peran Pengguna
+
+| Peran | Cakupan akses |
+|---|---|
+| **SUPERADMIN** | Seluruh fitur, termasuk pengelolaan pengguna |
+| **OWNER** | Seluruh laporan dan keuangan, penghapusan data |
+| **ADMIN** | Data master dan seluruh laporan operasional |
+| **CASHIER** (Kasir) | Kasir/POS, transaksi, piutang, dan berita acara |
+| **GUDANG** | Produk dan stok, tanpa akses data pelanggan |
+
+Akun hanya dibuat oleh SUPERADMIN. Tidak ada pendaftaran mandiri dan tidak ada akun bawaan.
+
+---
+
+## Standar Aplikasi
+
+| Standar | Ketentuan |
+|---|---|
+| Penulisan nominal | `Rp 1.500.000` — pemisah ribuan titik, tanpa sen; negatif `-Rp 50.000`. Rincian: [STANDAR_NOMINAL.md](STANDAR_NOMINAL.md) |
+| Tanggal & waktu | Selalu mengikuti WIT, apa pun zona waktu perangkatnya |
+| Tampilan HP | Satu tombol utama per bagian, aksi lain di menu ⋯, tabel lebar diganti daftar ringkas |
+| Keamanan data | Akses dibatasi per peran di tingkat basis data · kata sandi dikelola Firebase Authentication · rahasia tidak pernah disimpan di kode |
+| Mutu | Pengujian otomatis untuk perhitungan keuangan, aturan akses data, standar nominal, dan zona waktu |
+
+---
+
+## Dokumen Terkait
+
+- [FITUR_APLIKASI.md](FITUR_APLIKASI.md) — katalog fitur lengkap per layar.
+- [STANDAR_NOMINAL.md](STANDAR_NOMINAL.md) — standar penulisan Rupiah.
+- [LICENSE](LICENSE) — ketentuan hak cipta.
+
+---
+
+## Hak Cipta & Kepemilikan
+
+**KASIR RELY** adalah karya dan **milik pribadi RELY STUDIO**.
+Hak cipta dilindungi Undang-Undang Republik Indonesia Nomor 28 Tahun 2014 tentang Hak Cipta.
+
+Repositori ini dapat dilihat publik **semata-mata untuk keperluan dokumentasi dan portofolio**.
+Tanpa izin tertulis dari pemilik, setiap bentuk penyalinan, pemakaian, modifikasi, penerapan
+(*deploy*), penjualan, maupun distribusi — seluruhnya atau sebagian — **dilarang**.
+
+Permohonan izin atau kerja sama: [github.com/rdwnelly](https://github.com/rdwnelly).
+
+---
+
+**KASIR RELY** · © RELY STUDIO — Application & Web Development · Sorong, Papua Barat Daya

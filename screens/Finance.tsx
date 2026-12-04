@@ -6,6 +6,7 @@ import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Transaction, PaymentStatus, CashFlow, CashFlowType, Purchase, Supplier, PaymentMethod, CashFlow as CashFlowTypeInterface, StoreSettings, BankAccount, User, UserRole, TransactionType, PurchaseType, Category } from '../types';
 import { formatIDR, formatDate, formatDateDateOnly, formatTimeOnly, exportToCSV, generateId, exportToExcel, toCanonicalDate, hariToko, parseWaktuToko, STORE_TIME_ZONE } from '../utils';
+import { jenisKasKeluar } from '../utils/labaRugi';
 import { generatePrintInvoice, generatePrintTransactionDetail, generatePrintPurchaseDetail, generatePrintPurchaseNote, buildReportLetterhead, REPORT_LETTERHEAD_STYLES, REPORT_PRINT_SCRIPT, REPORT_LOGO_SRC } from '../utils/printHelpers';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -15,18 +16,38 @@ import { SortIcon } from '../components/SortIcon';
 import { pesanTolakanStok, pesanTolakanHapusTransaksi } from '../utils/pesanTolakanStok';
 import { TambahPesananModal } from '../components/TambahPesananModal';
 
+import { InputNominal } from '../components/InputNominal';
+import { MenuLainnya, useLayarLebar } from '../components/responsif';
+export type FinanceTab = 'history' | 'debt_customer' | 'purchase_history' | 'debt_supplier' | 'cashflow' | 'profit_loss' | 'manual_cash_report';
+
 interface FinanceProps {
     currentUser: User | null;
-    defaultTab?: 'history' | 'debt_customer' | 'purchase_history' | 'debt_supplier' | 'cashflow';
+    defaultTab?: FinanceTab;
+    /**
+     * Tab yang boleh tampil di halaman ini. Riwayat Transaksi, Piutang
+     * Pelanggan, dan Keuangan (Arus Kas/Laba Rugi/Kas Manual) sekarang
+     * menu terpisah, tapi tetap satu komponen: proses retur, pelunasan
+     * BON, Tambah Pesanan, dan hapus transaksi tidak perlu digandakan.
+     * Kosong = semua tab (perilaku lama).
+     */
+    tabs?: FinanceTab[];
+    /** Judul halaman, dipakai bila hanya satu tab yang tampil. */
+    judul?: string;
 }
 
-export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'history' }) => {
-    const [activeTab, setActiveTab] = useState<'history' | 'debt_customer' | 'purchase_history' | 'debt_supplier' | 'cashflow' | 'profit_loss' | 'manual_cash_report'>(defaultTab);
+export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'history', tabs, judul }) => {
+    const [activeTab, setActiveTab] = useState<FinanceTab>(defaultTab);
 
     // Data State with useData
     // Bawaan 30 hari terakhir, bukan "semua". Lihat hooks/useRentangTanggal.ts.
     const rentang = useRentangTanggal();
     const { startDate, setStartDate, endDate, setEndDate } = rentang;
+    // Laptop (≥1024px): detail BON di panel samping. HP/tablet: lembar bawah.
+    const layarLebar = useLayarLebar();
+    // ≥768px: tabel Riwayat Transaksi. Di bawahnya: daftar kartu (tabel tidak
+    // dirender sama sekali, supaya penanda "muat berikutnya" ikut daftar HP).
+    const layarMd = useLayarLebar(768);
+    const [filterHpTerbuka, setFilterHpTerbuka] = useState(false);
 
     /*
      * Tiga koleksi terbesar di aplikasi, dulu diunduh UTUH setiap kali
@@ -1432,12 +1453,11 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         const grossProfit = revenue - cogs;
 
         // Expenses: CashFlow OUT excluding Stock Purchase, Debt Repayment, and Returns
+        // Klasifikasi yang sama dengan Berita Acara (utils/labaRugi.ts): refund
+        // retur, pembayaran supplier, dan prive bukan beban. Dulu daftar
+        // pengecualiannya ditulis di sini sendiri dan melewatkan prive.
         const expenses = cfs
-            .filter(c => c.type === CashFlowType.OUT &&
-                c.category !== 'Pembelian Stok' &&
-                c.category !== 'Retur Penjualan' &&
-                c.category !== 'Retur Pembelian' &&
-                !c.category.includes('Pelunasan Utang'))
+            .filter(c => c.type === CashFlowType.OUT && jenisKasKeluar(c) === 'BEBAN')
             .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
 
         const netProfit = grossProfit - expenses;
@@ -2178,9 +2198,6 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         w.document.close();
     };
 
-    // Render logic helper
-    const numericInput = (val: string) => val.replace(/[^0-9]/g, '');
-
     // --- CONFIRMATION WRAPPERS ---
 
     const initiateRepaymentCustomer = () => {
@@ -2319,26 +2336,247 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
         return inAmt - outAmt;
     }, [filteredCashFlows]);
 
+    /** Satu baris transaksi di HP (pengganti baris tabel 10 kolom). */
+    const barisTxHp = (
+        t: Transaction,
+        kunci: string,
+        unit?: { categoryItems: { qty: number; name: string }[]; categorySubtotal: number },
+    ) => {
+        const retur = t.type === TransactionType.RETURN;
+        const asal = retur && t.originalTransactionId ? transactions.find(o => o.id === t.originalTransactionId) : undefined;
+        const keterangan = asal?.invoiceNumber ? `Retur dari ${asal.invoiceNumber}` : (t.paymentNote || '');
+        const waktu = parseWaktuToko(t.createdAt || t.date);
+        const status = retur ? 'RETUR' : t.paymentStatus === PaymentStatus.UNPAID ? 'BELUM LUNAS' : t.paymentStatus;
+        const warnaStatus = retur
+            ? 'bg-purple-50 text-purple-700 border-purple-200'
+            : t.paymentStatus === PaymentStatus.PAID
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : t.paymentStatus === PaymentStatus.UNPAID
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200';
+        return (
+            <li key={kunci} onClick={() => setDetailTransaction(t)} className="p-2.5 flex items-start gap-2 cursor-pointer active:bg-slate-50">
+                <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-900 truncate">{t.customerName || 'Umum'}</p>
+                        <p className={`text-xs font-mono font-black shrink-0 ${retur ? 'text-purple-700' : 'text-slate-900'}`}>{formatIDR(unit ? unit.categorySubtotal : t.totalAmount)}</p>
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-mono truncate">
+                        {t.invoiceNumber || `#${t.id.substring(0, 8)}`} · {waktu.toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short' })} {waktu.toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1 text-[9px] font-extrabold">
+                        <span className="px-1.5 py-px rounded bg-slate-100 border border-slate-200 text-slate-700">{t.paymentMethod}{t.bankName ? ` · ${t.bankName}` : ''}</span>
+                        <span className={`px-1.5 py-px rounded border ${warnaStatus}`}>{status}{t.isReturned && !retur ? ' · ada retur' : ''}</span>
+                        {t.is_manual_entry && <span className="px-1.5 py-px rounded bg-amber-100 text-amber-800 border border-amber-300">⏱️ SUSULAN</span>}
+                        {!!t.discountAmount && <span className="text-rose-600">Diskon -{formatIDR(t.discountAmount)}</span>}
+                        {unit && <span className="text-slate-400 font-semibold">dari nota {formatIDR(t.totalAmount)}</span>}
+                    </div>
+                    {unit && (
+                        <p className="text-[10px] text-amber-900 truncate">{unit.categoryItems.map(ci => `${ci.qty}× ${ci.name}`).join(', ')}</p>
+                    )}
+                    {(keterangan || (t.is_manual_entry && t.manual_entry_reason)) && (
+                        <p className="text-[10px] text-slate-400 truncate">{keterangan}{t.is_manual_entry && t.manual_entry_reason ? `${keterangan ? ' · ' : ''}Alasan: ${t.manual_entry_reason}` : ''}</p>
+                    )}
+                </div>
+                <div onClick={e => e.stopPropagation()} className="shrink-0">
+                    <MenuLainnya
+                        items={[
+                            { label: 'Cetak Struk (Bluetooth)', ikon: Bluetooth, onClick: () => printBluetoothInvoice(t) },
+                            { label: 'Lihat Detail', ikon: Eye, onClick: () => setDetailTransaction(t) },
+                            { label: 'Hapus Transaksi', ikon: Trash2, onClick: () => handleDeleteTransaction(t.id), bahaya: true },
+                        ]}
+                    />
+                </div>
+            </li>
+        );
+    };
+
+    /** Isi panel "Detail & Pelunasan BON" — dipakai panel samping (laptop) dan lembar bawah (HP). */
+    const isiDetailBon = (selectedDebt: Transaction) => (
+                                <div className="space-y-3.5">
+                                    <div className="p-3 bg-amber-50/80 rounded-xl border border-amber-200 text-slate-800 text-xs">
+                                        <span className="block text-[10px] text-amber-800 uppercase tracking-wider font-extrabold mb-0.5">Pelanggan BON</span>
+                                        <span className="font-extrabold text-base text-slate-900">{selectedDebt.customerName}</span>
+                                        <div className="text-[11px] text-slate-600 mt-1 font-mono flex justify-between">
+                                            <span>{selectedDebt.invoiceNumber ? selectedDebt.invoiceNumber : `#${selectedDebt.id.substring(0, 6)}`}</span>
+                                            <span>{formatDate(selectedDebt.date)}</span>
+                                        </div>
+                                    </div>
+
+                                    {/* Rincian Barang BON */}
+                                    {selectedDebt.items && selectedDebt.items.length > 0 && (
+                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+                                            <p className="font-bold text-slate-700 mb-2 uppercase text-[10px] tracking-wider">Rincian Barang yang di-BON:</p>
+                                            <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                                                {selectedDebt.items.map((item, idx) => (
+                                                    <div key={idx} className="flex justify-between items-center text-slate-600">
+                                                        <span className="truncate max-w-[160px] font-medium">• {item.name} ({item.qty} {item.unit || 'Pcs'})</span>
+                                                        <span className="font-mono text-slate-800 font-semibold">{formatIDR(item.finalPrice * item.qty)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="mt-2 pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900">
+                                                <span>Total Pembelian BON</span>
+                                                <span>{formatIDR(selectedDebt.totalAmount)}</span>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 flex justify-between items-center">
+                                        <div>
+                                            <label className="text-[10px] text-rose-700 font-bold block uppercase tracking-wider">Sisa Piutang / Hutang</label>
+                                            <div className="text-xl md:text-2xl font-black text-rose-600">{formatIDR(selectedDebt.totalAmount - selectedDebt.amountPaid)}</div>
+                                        </div>
+                                    </div>
+
+                                    {/* Riwayat Pembayaran Angsuran */}
+                                    {selectedDebt.paymentHistory && selectedDebt.paymentHistory.length > 0 && (
+                                        <div className="bg-slate-50 p-3 rounded-xl max-h-36 overflow-y-auto border border-slate-200 text-xs">
+                                            <p className="font-bold text-slate-600 mb-2 uppercase text-[10px] tracking-wider">Riwayat Pembayaran / Cicilan:</p>
+                                            {selectedDebt.paymentHistory.map((ph, idx) => (
+                                                <div key={idx} className="flex justify-between text-xs text-slate-600 mb-2 border-b border-dashed border-slate-200 pb-1 last:border-0 last:pb-0 last:mb-0">
+                                                    <div className="flex flex-col">
+                                                        <span className="font-semibold">{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })} {parseWaktuToko(ph.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })}</span>
+                                                        {ph.note && <span className="text-[10px] italic text-slate-500">"{ph.note}"</span>}
+                                                    </div>
+                                                    <div className="text-right">
+                                                        <span className="font-bold text-emerald-600">{formatIDR(ph.amount)}</span>
+                                                        <div className="text-[10px] text-slate-400">{ph.method}</div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {/* Pelunasan satu klik — jalur utama.
+                                        Form angsuran disembunyikan agar kasir tidak perlu
+                                        mengisi nominal, metode, dan catatan hanya untuk
+                                        melunasi BON yang sudah pasti jumlahnya. */}
+                                    <button
+                                        onClick={() => initiateSettleFull(selectedDebt)}
+                                        className="w-full flex items-center justify-center gap-2 bg-emerald-600 text-white py-3 rounded-xl font-extrabold hover:bg-emerald-700 shadow-sm transition-colors text-sm"
+                                    >
+                                        <CheckCircle2 size={16} />
+                                        Lunaskan Sisa {formatIDR(selectedDebt.totalAmount - selectedDebt.amountPaid)}
+                                    </button>
+
+                                    {!showInstallmentForm && (
+                                        <button
+                                            onClick={() => setShowInstallmentForm(true)}
+                                            className="w-full text-slate-500 text-xs hover:text-slate-700 py-1 underline decoration-dotted"
+                                        >
+                                            Bayar sebagian / angsuran
+                                        </button>
+                                    )}
+
+                                    {showInstallmentForm && (
+                                        <div className="space-y-3 pt-2 border-t border-slate-200">
+                                        <div>
+                                            <label htmlFor="repaymentAmount" className="text-xs font-semibold text-slate-700">Jumlah Pembayaran / Angsuran</label>
+                                            <InputNominal
+                                                id="repaymentAmount"
+                                                name="repaymentAmount"
+                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm font-bold"
+                                                value={repaymentAmount}
+                                                onChange={d => setRepaymentAmount(d)}
+                                                placeholder="Rp 0"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label htmlFor="repaymentMethod" className="text-xs font-semibold text-slate-700">Metode Bayar</label>
+                                            <select
+                                                id="repaymentMethod"
+                                                name="repaymentMethod"
+                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-medium"
+                                                value={repaymentMethod}
+                                                onChange={e => {
+                                                    setRepaymentMethod(e.target.value as PaymentMethod);
+                                                    setRepaymentBankId('');
+                                                }}
+                                            >
+                                                <option value={PaymentMethod.CASH}>Tunai</option>
+                                                <option value={PaymentMethod.TRANSFER}>Transfer</option>
+                                            </select>
+                                        </div>
+                                        {repaymentMethod === PaymentMethod.TRANSFER && (
+                                            <div>
+                                                <label htmlFor="repaymentBankId" className="text-xs font-semibold text-slate-700">Ke Rekening</label>
+                                                <select
+                                                    id="repaymentBankId"
+                                                    name="repaymentBankId"
+                                                    className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-medium"
+                                                    value={repaymentBankId}
+                                                    onChange={e => setRepaymentBankId(e.target.value)}
+                                                >
+                                                    <option value="">-- Pilih Rekening --</option>
+                                                    {banks.sort((a, b) => a.bankName.localeCompare(b.bankName)).map(b => (
+                                                        <option key={b.id} value={b.id}>{b.bankName} - {b.accountNumber}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        )}
+                                        <div>
+                                            <label htmlFor="repaymentNote" className="text-xs font-semibold text-slate-700">Catatan Pelunasan (Opsional)</label>
+                                            <input
+                                                id="repaymentNote"
+                                                name="repaymentNote"
+                                                type="text"
+                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs"
+                                                value={repaymentNote}
+                                                onChange={e => setRepaymentNote(e.target.value)}
+                                                placeholder="Contoh: Cicilan BON ke-1"
+                                            />
+                                        </div>
+                                            <button
+                                                onClick={initiateRepaymentCustomer}
+                                                className="w-full bg-primary text-white py-2.5 rounded-xl font-bold hover:bg-primary/90 shadow-sm transition-all text-xs"
+                                            >
+                                                Simpan Pembayaran Sebagian
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <button
+                                        onClick={() => { setSelectedDebt(null); setShowInstallmentForm(false); }}
+                                        className="w-full text-slate-400 text-xs hover:text-slate-600 py-1"
+                                    >
+                                        Tutup
+                                    </button>
+                                </div>
+    );
+
+    const semuaTab: { id: FinanceTab; label: string; icon: React.ElementType; count?: number }[] = [
+        { id: 'history', label: 'Riwayat Transaksi', icon: Receipt },
+        { id: 'debt_customer', label: 'Piutang Pelanggan', icon: UserCheck, count: receivables.length },
+        { id: 'cashflow', label: 'Arus Kas', icon: DollarSign },
+        ...(currentUser?.role !== UserRole.CASHIER && currentUser?.role !== UserRole.ADMIN ? [{ id: 'profit_loss' as const, label: 'Laba Rugi', icon: PieChart }] : []),
+        ...(currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN ? [{ id: 'manual_cash_report' as const, label: 'Kas Manual', icon: BookOpen }] : [])
+    ];
+    const daftarTab = tabs ? semuaTab.filter(t => tabs.includes(t.id)) : semuaTab;
+
     return (
         <div className="space-y-3 md:space-y-6 animate-fade-in min-h-[101vh]">
             {/* Modern Top Header & Action Controls */}
-            <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
-                    <div className="flex gap-2 overflow-x-auto no-scrollbar py-1 px-1 bg-slate-100/80 rounded-xl">
-                        {[
-                            { id: 'history', label: 'Riwayat Transaksi', icon: Receipt },
-                            { id: 'debt_customer', label: 'Piutang Pelanggan', icon: UserCheck, count: receivables.length },
-                            { id: 'cashflow', label: 'Arus Kas', icon: DollarSign },
-                            ...(currentUser?.role !== UserRole.CASHIER && currentUser?.role !== UserRole.ADMIN ? [{ id: 'profit_loss', label: 'Laba Rugi', icon: PieChart }] : []),
-                            ...(currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN ? [{ id: 'manual_cash_report', label: 'Kas Manual', icon: BookOpen }] : [])
-                        ].map(tab => {
+            <div className="flex flex-col gap-3 md:gap-4">
+                <div className="flex flex-nowrap md:flex-wrap justify-between items-center gap-2 md:gap-4 bg-white p-2.5 md:p-3 rounded-2xl border border-slate-200 shadow-sm">
+                    {daftarTab.length === 1 ? (
+                        <h1 className="teks-judul-halaman flex items-center gap-2 px-1 min-w-0">
+                            {(() => { const Ikon = daftarTab[0].icon; return <Ikon size={20} className="text-amber-600 shrink-0" />; })()}
+                            <span className="truncate">{judul || daftarTab[0].label}</span>
+                            {daftarTab[0].count !== undefined && daftarTab[0].count > 0 && (
+                                <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] leading-4 font-mono bg-rose-100 text-rose-700">{daftarTab[0].count}</span>
+                            )}
+                        </h1>
+                    ) : (
+                    <div className="flex gap-1 md:gap-2 overflow-x-auto no-scrollbar scrollbar-hide py-1 px-1 bg-slate-100/80 rounded-xl min-w-0 flex-1 md:flex-initial">
+                        {daftarTab.map(tab => {
                             const IconComponent = tab.icon;
                             const isActive = activeTab === tab.id;
                             return (
                                 <button
                                     key={tab.id}
-                                    onClick={() => setActiveTab(tab.id as any)}
-                                    className={`flex items-center gap-2 px-3.5 py-2 font-medium text-xs rounded-lg transition-all whitespace-nowrap ${
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`shrink-0 flex items-center gap-1.5 md:gap-2 px-2.5 md:px-3.5 py-2 font-medium text-xs rounded-lg transition-all whitespace-nowrap ${
                                         isActive 
                                             ? 'bg-amber-600 text-white shadow-md font-bold' 
                                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
@@ -2355,8 +2593,18 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             );
                         })}
                     </div>
+                    )}
 
-                    <div className="flex items-center gap-2">
+                    {/* HP: tiga tombol ekspor masuk menu ⋯ */}
+                    <MenuLainnya
+                        className="md:hidden"
+                        items={[
+                            { label: 'Print', ikon: Printer, onClick: handleCleanPrint },
+                            { label: 'Excel', ikon: FileSpreadsheet, onClick: handleExportExcel },
+                            { label: 'CSV', ikon: Download, onClick: handleExport },
+                        ]}
+                    />
+                    <div className="hidden md:flex items-center gap-2">
                         <button onClick={handleCleanPrint} className="text-xs flex items-center gap-1.5 bg-white border border-slate-300 px-3 py-2 rounded-xl text-slate-700 hover:bg-slate-50 font-medium transition-colors shadow-sm">
                             <Printer size={15} /> Print
                         </button>
@@ -2370,47 +2618,47 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 </div>
 
                 {/* Dashboard Summary Metric Cards */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Penjualan</p>
-                            <h3 className="text-lg font-extrabold text-slate-900 mt-1">{formatIDR(filteredTransactions.reduce((s, t) => s + t.totalAmount, 0))}</h3>
-                            <p className="text-[11px] text-slate-400 mt-0.5">{filteredTransactions.length} Transaksi</p>
+                <div className={`${activeTab === 'debt_customer' || activeTab === 'history' ? 'hidden md:grid' : 'grid'} grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3.5`}>
+                    <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                            <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Total Penjualan</p>
+                            <h3 className="text-sm md:text-lg font-extrabold text-slate-900 mt-0.5 md:mt-1 truncate">{formatIDR(filteredTransactions.reduce((s, t) => s + t.totalAmount, 0))}</h3>
+                            <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">{filteredTransactions.length} Transaksi</p>
                         </div>
                         <div className="max-md:hidden p-3 bg-amber-50 text-amber-600 rounded-xl shrink-0">
                             <Receipt size={22} />
                         </div>
                     </div>
 
-                    <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Piutang Pelanggan</p>
-                            <h3 className="text-lg font-extrabold text-rose-600 mt-1">{formatIDR(receivables.reduce((s, t) => s + (t.totalAmount - t.amountPaid), 0))}</h3>
-                            <p className="text-[11px] text-slate-400 mt-0.5">{receivables.length} Tagihan Belum Lunas</p>
+                    <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                            <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Piutang Pelanggan</p>
+                            <h3 className="text-sm md:text-lg font-extrabold text-rose-600 mt-0.5 md:mt-1 truncate">{formatIDR(receivables.reduce((s, t) => s + (t.totalAmount - t.amountPaid), 0))}</h3>
+                            <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">{receivables.length} Tagihan Belum Lunas</p>
                         </div>
                         <div className="max-md:hidden p-3 bg-rose-50 text-rose-600 rounded-xl shrink-0">
                             <UserCheck size={22} />
                         </div>
                     </div>
 
-                    <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Utang Supplier</p>
-                            <h3 className="text-lg font-extrabold text-orange-600 mt-1">{formatIDR(payables.reduce((s, p) => s + (p.totalAmount - p.amountPaid), 0))}</h3>
-                            <p className="text-[11px] text-slate-400 mt-0.5">{payables.length} Utang Pembelian</p>
+                    <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                            <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Utang Supplier</p>
+                            <h3 className="text-sm md:text-lg font-extrabold text-orange-600 mt-0.5 md:mt-1 truncate">{formatIDR(payables.reduce((s, p) => s + (p.totalAmount - p.amountPaid), 0))}</h3>
+                            <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">{payables.length} Utang Pembelian</p>
                         </div>
                         <div className="max-md:hidden p-3 bg-orange-50 text-orange-600 rounded-xl shrink-0">
                             <Truck size={22} />
                         </div>
                     </div>
 
-                    <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                        <div>
-                            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Arus Kas (Net)</p>
-                            <h3 className={`text-lg font-extrabold mt-1 ${netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatIDR(netCashFlow)}</h3>
-                            <p className="text-[11px] text-slate-400 mt-0.5">Uang Masuk − Uang Keluar</p>
+                    <div className="bg-white p-3 md:p-4 rounded-xl md:rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                            <p className="text-[10px] md:text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">Arus Kas (Net)</p>
+                            <h3 className={`text-sm md:text-lg font-extrabold mt-0.5 md:mt-1 truncate ${netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatIDR(netCashFlow)}</h3>
+                            <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 truncate">Uang Masuk − Uang Keluar</p>
                         </div>
-                        <div className={`p-3 rounded-xl shrink-0 ${netCashFlow >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                        <div className={`max-md:hidden p-3 rounded-xl shrink-0 ${netCashFlow >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
                             <DollarSign size={22} />
                         </div>
                     </div>
@@ -2418,11 +2666,12 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
             </div>
 
             {/* Filter Bar Controls Card */}
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
-                {/* Date Filters */}
-                <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                    <Filter size={16} className="text-slate-400" />
-                    <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
+            <div className="bg-white p-2.5 md:p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-2 md:gap-3">
+                {/* Date Filters — di layar Piutang disembunyikan di HP: daftar
+                    BON selalu memuat SEMUA yang belum lunas, tidak disaring tanggal. */}
+                <div className={`${activeTab === 'debt_customer' ? 'max-md:hidden' : ''} flex flex-wrap items-center gap-2 bg-slate-50 p-2 md:p-2.5 rounded-xl border border-slate-200 max-md:w-full`}>
+                    <Filter size={16} className="text-slate-400 hidden sm:block" />
+                    <span className="text-xs font-semibold text-slate-600 hidden sm:inline">Tanggal:</span>
                     <div className="relative flex items-center bg-white border border-slate-300 rounded px-2 py-1">
                         <span className="text-xs text-slate-700 pr-6 font-medium">
                             {startDate ? parseWaktuToko(startDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' }) : 'dd/mm/yyyy'}
@@ -2458,7 +2707,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 {/* Category Filter for Cashflow */}
                 {activeTab === 'cashflow' && (
                     <div className="flex flex-wrap items-center gap-3 flex-1">
-                        <div className="relative w-[180px] flex-shrink-0">
+                        <div className="relative flex-1 min-w-[130px] md:flex-none md:w-[180px] md:flex-shrink-0">
                             <label htmlFor="categoryFilter" className="sr-only">Filter Akun</label>
                             <select
                                 id="categoryFilter"
@@ -2479,7 +2728,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             </div>
                         </div>
 
-                        <div className="relative w-[180px] flex-shrink-0">
+                        <div className="relative flex-1 min-w-[130px] md:flex-none md:w-[180px] md:flex-shrink-0">
                             <label htmlFor="paymentMethodFilter" className="sr-only">Filter Metode Pembayaran</label>
                             <select
                                 id="paymentMethodFilter"
@@ -2500,7 +2749,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                         </div>
 
                         {(currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN || currentUser?.role === UserRole.ADMIN) && (
-                            <div className="relative w-[180px] flex-shrink-0">
+                            <div className="relative flex-1 min-w-[130px] md:flex-none md:w-[180px] md:flex-shrink-0">
                                 <label htmlFor="userFilter" className="sr-only">Filter User</label>
                                 <select
                                     id="userFilter"
@@ -2522,7 +2771,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             </div>
                         )}
 
-                        <div className="relative flex-1 min-w-[200px]">
+                        <div className="relative basis-full md:basis-auto flex-1 md:min-w-[200px]">
                             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                             <input
                                 id="searchCashflow"
@@ -2547,7 +2796,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
 
                 {/* Search Input for generic tabs */}
                 {activeTab !== 'profit_loss' && activeTab !== 'cashflow' && (
-                    <div className="flex flex-wrap items-center gap-3 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 md:gap-3 flex-1 min-w-0">
                         {/* Category Dropdown for Manual Cash Report */}
                         {activeTab === 'manual_cash_report' && (
                             <div className="relative min-w-[180px]">
@@ -2575,7 +2824,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             </div>
                         )}
 
-                        <div className="relative flex-1 min-w-[220px]">
+                        <div className={`relative ${activeTab === 'history' ? 'min-w-[60%]' : 'basis-full md:basis-auto'} flex-1 md:min-w-[220px]`}>
                             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                             <input
                                 id="searchGeneric"
@@ -2601,8 +2850,24 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             )}
                         </div>
 
+                        {/* HP, Riwayat Transaksi: saringan tambahan dilipat di balik tombol Filter */}
+                        {activeTab === 'history' && (() => {
+                            const jumlahSaring = [userFilter, txCategoryFilter, txPaymentMethodFilter, statusFilter].filter(Boolean).length + (txGroupMode !== 'none' ? 1 : 0);
+                            return (
+                                <button
+                                    type="button"
+                                    onClick={() => setFilterHpTerbuka(v => !v)}
+                                    aria-expanded={filterHpTerbuka}
+                                    className={`md:hidden tombol tombol-kecil ${filterHpTerbuka || jumlahSaring > 0 ? 'tombol-lembut text-amber-800' : 'tombol-kedua'}`}
+                                >
+                                    <Filter size={14} /> Filter
+                                    {jumlahSaring > 0 && <span className="ml-0.5 px-1.5 rounded-full bg-amber-600 text-white text-[10px] font-mono">{jumlahSaring}</span>}
+                                </button>
+                            );
+                        })()}
+
                         {(currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.SUPERADMIN || currentUser?.role === UserRole.ADMIN) && (
-                            <div className="relative min-w-[160px]">
+                            <div className={`${activeTab === 'history' && !filterHpTerbuka ? 'max-md:hidden' : ''} relative flex-1 md:flex-none min-w-[140px] md:min-w-[160px]`}>
                                 <select
                                     id="userFilterGeneric"
                                     name="userFilterGeneric"
@@ -2624,9 +2889,9 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                         )}
 
                         {activeTab === 'history' && (
-                            <>
+                            <div className={`${filterHpTerbuka ? 'flex' : 'max-md:hidden flex'} md:contents flex-wrap items-center gap-2 w-full`}>
                                 {/* Category Filter for Transactions */}
-                                <div className="relative min-w-[170px]">
+                                <div className="relative flex-1 md:flex-none min-w-[140px] md:min-w-[170px]">
                                     <label htmlFor="txCategoryFilter" className="sr-only">Filter Unit Usaha</label>
                                     <select
                                         id="txCategoryFilter"
@@ -2647,7 +2912,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     </div>
                                 </div>
 
-                                <div className="relative min-w-[170px]">
+                                <div className="relative flex-1 md:flex-none min-w-[140px] md:min-w-[170px]">
                                     <label htmlFor="txPaymentMethodFilter" className="sr-only">Filter Metode Pembayaran</label>
                                     <select
                                         id="txPaymentMethodFilter"
@@ -2669,7 +2934,32 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
+                                {/* Pengganti menu "Riwayat Retur" yang dihapus:
+                                    logika saringnya (applyStatusFilter) sudah
+                                    ada sejak lama, hanya belum punya kontrol. */}
+                                <div className="relative flex-1 md:flex-none min-w-[140px] md:min-w-[150px]">
+                                    <label htmlFor="txStatusFilter" className="sr-only">Filter Status Transaksi</label>
+                                    <select
+                                        id="txStatusFilter"
+                                        name="txStatusFilter"
+                                        className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-xl focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all text-xs text-slate-700 pr-8 appearance-none cursor-pointer font-bold"
+                                        value={statusFilter}
+                                        onChange={e => setStatusFilter(e.target.value)}
+                                    >
+                                        <option value="">Semua Status</option>
+                                        <option value={PaymentStatus.PAID}>✅ Lunas</option>
+                                        <option value={PaymentStatus.PARTIAL}>🟡 Sebagian</option>
+                                        <option value={PaymentStatus.UNPAID}>⏳ Belum Lunas</option>
+                                        <option value="RETUR">↩️ Hanya Retur</option>
+                                    </select>
+                                    <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                                        <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                        </svg>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 max-md:w-full max-md:overflow-x-auto scrollbar-hide">
                                     <button
                                         type="button"
                                         onClick={() => { setTxGroupMode('none'); setGroupByPaymentMethod(false); }}
@@ -2695,7 +2985,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                         <CreditCard size={13} /> Per Metode
                                     </button>
                                 </div>
-                            </>
+                            </div>
                         )}
                     </div>
                 )}
@@ -2872,73 +3162,106 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
             {/* --- TAB: SALES TRANSACTION HISTORY --- */}
             {
                 activeTab === 'history' && (
-                    <div className="space-y-4">
+                    <div className="space-y-3 md:space-y-4">
                         {/* Rekapitulasi Metode Transaksi (Method Cards Bar) */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-2.5">
                             <div
                                 onClick={() => setTxPaymentMethodFilter(txPaymentMethodFilter === PaymentMethod.CASH ? '' : PaymentMethod.CASH)}
-                                className={`p-3 rounded-2xl border cursor-pointer transition-all ${txPaymentMethodFilter === PaymentMethod.CASH ? 'bg-emerald-600 text-white border-emerald-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-emerald-50/50 shadow-2xs'}`}
+                                className={`p-2.5 md:p-3 rounded-xl md:rounded-2xl border cursor-pointer transition-all min-w-0 ${txPaymentMethodFilter === PaymentMethod.CASH ? 'bg-emerald-600 text-white border-emerald-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-emerald-50/50 shadow-2xs'}`}
                             >
-                                <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide opacity-80">
-                                    <span>💵 Tunai (CASH)</span>
+                                <div className="flex justify-between items-center gap-1 text-[10px] md:text-xs font-bold uppercase tracking-wide opacity-80">
+                                    <span className="truncate"><span className="md:hidden">💵 Tunai</span><span className="hidden md:inline">💵 Tunai (CASH)</span></span>
                                     <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${txPaymentMethodFilter === PaymentMethod.CASH ? 'bg-white/30 text-white' : 'bg-slate-100 text-slate-700'}`}>{txMethodSummary.cashCount} Tx</span>
                                 </div>
-                                <div className={`text-base font-black mt-1 ${txPaymentMethodFilter === PaymentMethod.CASH ? 'text-white' : 'text-emerald-600'}`}>{formatIDR(txMethodSummary.cashTotal)}</div>
+                                <div className={`text-sm md:text-base font-black mt-0.5 md:mt-1 truncate ${txPaymentMethodFilter === PaymentMethod.CASH ? 'text-white' : 'text-emerald-600'}`}>{formatIDR(txMethodSummary.cashTotal)}</div>
                             </div>
 
                             <div
                                 onClick={() => setTxPaymentMethodFilter(txPaymentMethodFilter === PaymentMethod.TRANSFER ? '' : PaymentMethod.TRANSFER)}
-                                className={`p-3 rounded-2xl border cursor-pointer transition-all ${txPaymentMethodFilter === PaymentMethod.TRANSFER ? 'bg-blue-600 text-white border-blue-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-blue-50/50 shadow-2xs'}`}
+                                className={`p-2.5 md:p-3 rounded-xl md:rounded-2xl border cursor-pointer transition-all min-w-0 ${txPaymentMethodFilter === PaymentMethod.TRANSFER ? 'bg-blue-600 text-white border-blue-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-blue-50/50 shadow-2xs'}`}
                             >
-                                <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide opacity-80">
-                                    <span>🏦 Transfer Bank</span>
+                                <div className="flex justify-between items-center gap-1 text-[10px] md:text-xs font-bold uppercase tracking-wide opacity-80">
+                                    <span className="truncate"><span className="md:hidden">🏦 Transfer</span><span className="hidden md:inline">🏦 Transfer Bank</span></span>
                                     <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${txPaymentMethodFilter === PaymentMethod.TRANSFER ? 'bg-white/30 text-white' : 'bg-slate-100 text-slate-700'}`}>{txMethodSummary.transferCount} Tx</span>
                                 </div>
-                                <div className={`text-base font-black mt-1 ${txPaymentMethodFilter === PaymentMethod.TRANSFER ? 'text-white' : 'text-blue-600'}`}>{formatIDR(txMethodSummary.transferTotal)}</div>
+                                <div className={`text-sm md:text-base font-black mt-0.5 md:mt-1 truncate ${txPaymentMethodFilter === PaymentMethod.TRANSFER ? 'text-white' : 'text-blue-600'}`}>{formatIDR(txMethodSummary.transferTotal)}</div>
                             </div>
 
                             <div
                                 onClick={() => setTxPaymentMethodFilter(txPaymentMethodFilter === PaymentMethod.BON ? '' : PaymentMethod.BON)}
-                                className={`p-3 rounded-2xl border cursor-pointer transition-all ${txPaymentMethodFilter === PaymentMethod.BON || txPaymentMethodFilter === 'TEMPO' ? 'bg-rose-600 text-white border-rose-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-rose-50/50 shadow-2xs'}`}
+                                className={`p-2.5 md:p-3 rounded-xl md:rounded-2xl border cursor-pointer transition-all min-w-0 ${txPaymentMethodFilter === PaymentMethod.BON || txPaymentMethodFilter === 'TEMPO' ? 'bg-rose-600 text-white border-rose-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-rose-50/50 shadow-2xs'}`}
                             >
-                                <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide opacity-80">
-                                    <span>📑 BON / Hutang</span>
+                                <div className="flex justify-between items-center gap-1 text-[10px] md:text-xs font-bold uppercase tracking-wide opacity-80">
+                                    <span className="truncate"><span className="md:hidden">📑 BON</span><span className="hidden md:inline">📑 BON / Hutang</span></span>
                                     <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${txPaymentMethodFilter === PaymentMethod.BON || txPaymentMethodFilter === 'TEMPO' ? 'bg-white/30 text-white' : 'bg-slate-100 text-slate-700'}`}>{txMethodSummary.bonCount} Tx</span>
                                 </div>
-                                <div className={`text-base font-black mt-1 ${txPaymentMethodFilter === PaymentMethod.BON || txPaymentMethodFilter === 'TEMPO' ? 'text-white' : 'text-rose-600'}`}>{formatIDR(txMethodSummary.bonTotal)}</div>
+                                <div className={`text-sm md:text-base font-black mt-0.5 md:mt-1 truncate ${txPaymentMethodFilter === PaymentMethod.BON || txPaymentMethodFilter === 'TEMPO' ? 'text-white' : 'text-rose-600'}`}>{formatIDR(txMethodSummary.bonTotal)}</div>
                             </div>
 
                             <div
                                 onClick={() => setTxPaymentMethodFilter(txPaymentMethodFilter === PaymentMethod.QRIS ? '' : PaymentMethod.QRIS)}
-                                className={`p-3 rounded-2xl border cursor-pointer transition-all ${txPaymentMethodFilter === PaymentMethod.QRIS ? 'bg-purple-600 text-white border-purple-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-purple-50/50 shadow-2xs'}`}
+                                className={`p-2.5 md:p-3 rounded-xl md:rounded-2xl border cursor-pointer transition-all min-w-0 ${txPaymentMethodFilter === PaymentMethod.QRIS ? 'bg-purple-600 text-white border-purple-700 shadow-md scale-[1.02]' : 'bg-white border-slate-200 text-slate-800 hover:bg-purple-50/50 shadow-2xs'}`}
                             >
-                                <div className="flex justify-between items-center text-xs font-bold uppercase tracking-wide opacity-80">
-                                    <span>📱 QRIS / Digital</span>
+                                <div className="flex justify-between items-center gap-1 text-[10px] md:text-xs font-bold uppercase tracking-wide opacity-80">
+                                    <span className="truncate"><span className="md:hidden">📱 QRIS</span><span className="hidden md:inline">📱 QRIS / Digital</span></span>
                                     <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${txPaymentMethodFilter === PaymentMethod.QRIS ? 'bg-white/30 text-white' : 'bg-slate-100 text-slate-700'}`}>{txMethodSummary.qrisCount} Tx</span>
                                 </div>
-                                <div className={`text-base font-black mt-1 ${txPaymentMethodFilter === PaymentMethod.QRIS ? 'text-white' : 'text-purple-600'}`}>{formatIDR(txMethodSummary.qrisTotal)}</div>
+                                <div className={`text-sm md:text-base font-black mt-0.5 md:mt-1 truncate ${txPaymentMethodFilter === PaymentMethod.QRIS ? 'text-white' : 'text-purple-600'}`}>{formatIDR(txMethodSummary.qrisTotal)}</div>
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl shadow-sm overflow-hidden border border-slate-200">
-                            <div className="p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 text-xs flex justify-between items-center">
-                                <span className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+                        <div className="bg-white rounded-2xl shadow-sm md:overflow-hidden border border-slate-200">
+                            <div className="p-3 md:p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 text-xs flex justify-between items-center gap-2 rounded-t-2xl">
+                                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-bold text-slate-800 text-xs md:text-sm min-w-0">
                                     {txGroupMode === 'category' && <Tag className="text-amber-600" size={18} />}
                                     {txGroupMode === 'method' && <CreditCard className="text-amber-600" size={18} />}
                                     {txGroupMode === 'none' && <Receipt className="text-amber-600" size={18} />}
-                                    Riwayat Transaksi Penjualan ({filteredTransactions.length})
-                                    {txGroupMode === 'category' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold">Dikelompokkan per Unit Usaha</span>}
-                                    {txGroupMode === 'method' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold">Dikelompokkan per Metode</span>}
+                                    <span className="md:hidden">{filteredTransactions.length} transaksi</span>
+                                    <span className="hidden md:inline">Riwayat Transaksi Penjualan ({filteredTransactions.length})</span>
+                                    {txGroupMode === 'category' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold"><span className="md:hidden">per Unit Usaha</span><span className="hidden md:inline">Dikelompokkan per Unit Usaha</span></span>}
+                                    {txGroupMode === 'method' && <span className="bg-amber-100 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold"><span className="md:hidden">per Metode</span><span className="hidden md:inline">Dikelompokkan per Metode</span></span>}
                                 </span>
-                                <span className="text-amber-700 font-extrabold text-sm">
-                                    Total: {formatIDR(filteredTransactions.reduce((s, t) => s + t.totalAmount, 0))}
+                                <span className="text-amber-700 font-extrabold text-sm shrink-0">
+                                    <span className="hidden md:inline">Total: </span>{formatIDR(filteredTransactions.reduce((s, t) => s + t.totalAmount, 0))}
                                 </span>
                             </div>
                             {searchQuery && (
                                 <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 font-medium">
-                                    <span>{filteredTransactions.length}</span> hasil transaksi ditemukan untuk "{searchQuery}"
+                                    <span>{filteredTransactions.length}</span> hasil untuk &ldquo;{searchQuery}&rdquo;
                                 </div>
                             )}
+                            {!layarMd ? (
+                                <ul className="divide-y divide-slate-100">
+                                    {filteredTransactions.length === 0 && (
+                                        <li className="p-6 text-center text-xs text-slate-400">Tidak ada transaksi pada rentang ini.</li>
+                                    )}
+                                    {txGroupMode === 'category' && groupedTransactionsByCategory.map(catGroup => catGroup.items.length === 0 ? null : (
+                                        <React.Fragment key={catGroup.categoryName}>
+                                            <li className="px-2.5 py-2 bg-amber-50 flex items-center justify-between gap-2 text-[11px] font-black text-amber-950">
+                                                <span className="truncate">🏷️ {catGroup.categoryName} · {catGroup.txCount} trx · {catGroup.totalQty} item</span>
+                                                <span className="font-mono shrink-0">{formatIDR(catGroup.totalRevenue)}</span>
+                                            </li>
+                                            {catGroup.items.map(({ transaction: t, categoryItems, categorySubtotal }) =>
+                                                barisTxHp(t, `${catGroup.categoryName}-${t.id}`, { categoryItems, categorySubtotal }))}
+                                        </React.Fragment>
+                                    ))}
+                                    {(txGroupMode === 'method' || (txGroupMode === 'none' && groupByPaymentMethod)) && Object.entries(groupedTransactionsByMethod).map(([groupName, groupTxs]) => groupTxs.length === 0 ? null : (
+                                        <React.Fragment key={groupName}>
+                                            <li className="px-2.5 py-2 bg-slate-100 flex items-center justify-between gap-2 text-[11px] font-black text-slate-900">
+                                                <span className="truncate">📁 {groupName} · {groupTxs.length} trx</span>
+                                                <span className="font-mono shrink-0">{formatIDR(groupTxs.reduce((sum, t) => sum + t.totalAmount, 0))}</span>
+                                            </li>
+                                            {groupTxs.map(t => barisTxHp(t, t.id))}
+                                        </React.Fragment>
+                                    ))}
+                                    {txGroupMode === 'none' && !groupByPaymentMethod && visibleTransactions.map(t => barisTxHp(t, t.id))}
+                                    {txGroupMode === 'none' && !groupByPaymentMethod && visibleTransactions.length < filteredTransactions.length && (
+                                        <li className="p-4 text-center text-xs text-slate-400">
+                                            <div ref={loadMoreRef}>Memuat transaksi berikutnya…</div>
+                                        </li>
+                                    )}
+                                </ul>
+                            ) : (
                             <div className="overflow-x-auto">
                                 <table className="w-full text-left text-xs">
                                     <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider font-semibold">
@@ -3299,6 +3622,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     </tbody>
                                 </table>
                             </div>
+                            )}
                         </div>
                     </div>
                 )
@@ -3309,16 +3633,19 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                 activeTab === 'debt_customer' && (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-6">
                         <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                            <div className="p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 flex justify-between items-center">
-                                <span>Daftar BON &amp; Piutang Pelanggan ({debtorGroups.length} pelanggan &bull; {receivables.length} BON)</span>
-                                <span className="text-rose-600 font-extrabold">Total Sisa Piutang: {formatIDR(receivables.reduce((s, t) => s + (t.totalAmount - t.amountPaid), 0))}</span>
+                            <div className="p-3 md:p-4 bg-slate-50 border-b border-slate-100 font-semibold text-slate-700 flex flex-wrap justify-between items-center gap-x-3 gap-y-0.5">
+                                <span className="text-xs md:text-base">
+                                    <span className="md:hidden">Sisa piutang · {debtorGroups.length} pelanggan · {receivables.length} BON</span>
+                                    <span className="hidden md:inline">Daftar BON &amp; Piutang Pelanggan ({debtorGroups.length} pelanggan &bull; {receivables.length} BON)</span>
+                                </span>
+                                <span className="text-rose-600 font-extrabold text-lg md:text-base"><span className="hidden md:inline">Total Sisa Piutang: </span>{formatIDR(receivables.reduce((s, t) => s + (t.totalAmount - t.amountPaid), 0))}</span>
                             </div>
                             {searchQuery && (
-                                <div className="px-4 py-2 bg-primary/10 border-b border-primary/20 text-sm text-primary">
-                                    <span className="font-medium">{receivables.length}</span> hasil ditemukan untuk "{searchQuery}"
+                                <div className="px-3 md:px-4 py-2 bg-primary/10 border-b border-primary/20 text-xs md:text-sm text-primary">
+                                    <span className="font-medium">{receivables.length}</span> hasil untuk &ldquo;{searchQuery}&rdquo;
                                 </div>
                             )}
-                            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+                            <div className="divide-y divide-slate-100 md:max-h-[600px] md:overflow-y-auto">
                                 {debtorGroups.length === 0 && <div className="p-8 text-center text-slate-400">Tidak ada data BON / piutang pelanggan.</div>}
                                 {visibleDebtorGroups.map(grup => {
                                     const terbuka = expandedDebtors.has(grup.key);
@@ -3326,23 +3653,23 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                         <div key={grup.key}>
                                             {/* Baris pelanggan — ditekan untuk membuka riwayat BON-nya */}
                                             <div
-                                                className={`p-4 flex items-center justify-between gap-3 cursor-pointer transition-colors ${terbuka ? 'bg-amber-50/60' : 'hover:bg-slate-50'}`}
+                                                className={`p-3 md:p-4 flex items-center justify-between gap-2 md:gap-3 cursor-pointer transition-colors ${terbuka ? 'bg-amber-50/60' : 'hover:bg-slate-50'}`}
                                                 onClick={() => toggleDebtor(grup.key)}
                                             >
-                                                <div className="flex items-center gap-3 min-w-0">
+                                                <div className="flex items-center gap-2 md:gap-3 min-w-0">
                                                     {terbuka
                                                         ? <ChevronDown size={18} className="text-amber-600 flex-shrink-0" />
                                                         : <ChevronRight size={18} className="text-slate-400 flex-shrink-0" />}
                                                     <div className="min-w-0">
                                                         <h4 className="font-bold text-slate-800 text-sm truncate">{grup.name}</h4>
-                                                        <div className="text-xs text-slate-500 mt-0.5">
-                                                            {grup.items.length} BON • terakhir {formatDateDateOnly(grup.lastDate)}
+                                                        <div className="text-[11px] md:text-xs text-slate-500 mt-0.5 truncate">
+                                                            {grup.items.length} BON · terakhir <span className="md:hidden">{parseWaktuToko(grup.lastDate).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: '2-digit' })}</span><span className="hidden md:inline">{formatDateDateOnly(grup.lastDate)}</span>
                                                         </div>
                                                     </div>
                                                 </div>
                                                 <div className="text-right flex-shrink-0">
-                                                    <p className="text-rose-600 font-extrabold text-base">{formatIDR(grup.totalRemaining)}</p>
-                                                    <p className="text-[10px] text-emerald-600 font-medium">Sudah bayar: {formatIDR(grup.totalPaid)}</p>
+                                                    <p className="text-rose-600 font-extrabold text-sm md:text-base">{formatIDR(grup.totalRemaining)}</p>
+                                                    {grup.totalPaid > 0 && <p className="text-[10px] text-emerald-600 font-medium"><span className="hidden md:inline">Sudah bayar</span><span className="md:hidden">Dibayar</span>: {formatIDR(grup.totalPaid)}</p>}
                                                 </div>
                                             </div>
 
@@ -3354,9 +3681,9 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                         return (
                                                             <div
                                                                 key={t.id}
-                                                                className={`pl-10 pr-4 py-3 flex items-center justify-between gap-3 border-b border-slate-100 last:border-b-0 border-l-4 transition-colors ${selectedDebt?.id === t.id ? 'bg-amber-50 border-l-amber-500' : 'border-l-transparent'}`}
+                                                                className={`pl-8 md:pl-10 pr-3 md:pr-4 py-2.5 md:py-3 flex items-center justify-between gap-2 md:gap-3 border-b border-slate-100 last:border-b-0 border-l-4 transition-colors ${selectedDebt?.id === t.id ? 'bg-amber-50 border-l-amber-500' : 'border-l-transparent'}`}
                                                             >
-                                                                <div className="min-w-0 cursor-pointer" onClick={() => { setSelectedDebt(t); setShowInstallmentForm(false); }}>
+                                                                <div className="min-w-0 flex-1 cursor-pointer" onClick={() => { setSelectedDebt(t); setShowInstallmentForm(false); }}>
                                                                     <div className="flex items-center gap-2 flex-wrap">
                                                                         {t.invoiceNumber
                                                                             ? <span className="font-mono text-xs text-slate-700 font-bold">{t.invoiceNumber}</span>
@@ -3366,10 +3693,10 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                                         </span>
                                                                     </div>
                                                                     <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-1">
-                                                                        <Calendar size={11} /> {formatDate(t.date)}
+                                                                        <Calendar size={11} className="shrink-0" /> <span className="md:hidden">{parseWaktuToko(t.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE, day: 'numeric', month: 'short', year: '2-digit' })} · {parseWaktuToko(t.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })}</span><span className="hidden md:inline">{formatDate(t.date)}</span>
                                                                     </div>
-                                                                    <div className="text-[10px] text-slate-400 mt-0.5">
-                                                                        {t.items?.length || 0} item • Kasir: {t.cashierName}
+                                                                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                                                                        {t.items?.length || 0} item · Kasir: {t.cashierName}
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex items-center gap-2.5 flex-shrink-0">
@@ -3390,7 +3717,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                                     })}
 
                                                     {grup.items.length > 1 && (
-                                                        <div className="px-4 py-3 bg-white border-t border-slate-100">
+                                                        <div className="px-3 md:px-4 py-2.5 md:py-3 bg-white border-t border-slate-100">
                                                             <button
                                                                 onClick={() => initiateSettleAllForDebtor(grup.name, grup.items)}
                                                                 className="w-full flex items-center justify-center gap-1.5 bg-emerald-600 text-white py-2 rounded-xl text-xs font-bold hover:bg-emerald-700 shadow-sm transition-colors"
@@ -3413,164 +3740,44 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 md:p-5 h-fit sticky top-6">
-                            <h3 className="font-bold text-base mb-3 text-slate-800">Detail & Pelunasan BON</h3>
-                            {selectedDebt ? (
-                                <div className="space-y-3.5">
-                                    <div className="p-3 bg-amber-50/80 rounded-xl border border-amber-200 text-slate-800 text-xs">
-                                        <span className="block text-[10px] text-amber-800 uppercase tracking-wider font-extrabold mb-0.5">Pelanggan BON</span>
-                                        <span className="font-extrabold text-base text-slate-900">{selectedDebt.customerName}</span>
-                                        <div className="text-[11px] text-slate-600 mt-1 font-mono flex justify-between">
-                                            <span>{selectedDebt.invoiceNumber ? selectedDebt.invoiceNumber : `#${selectedDebt.id.substring(0, 6)}`}</span>
-                                            <span>{formatDate(selectedDebt.date)}</span>
-                                        </div>
-                                    </div>
-
-                                    {/* Rincian Barang BON */}
-                                    {selectedDebt.items && selectedDebt.items.length > 0 && (
-                                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-                                            <p className="font-bold text-slate-700 mb-2 uppercase text-[10px] tracking-wider">Rincian Barang yang di-BON:</p>
-                                            <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                                                {selectedDebt.items.map((item, idx) => (
-                                                    <div key={idx} className="flex justify-between items-center text-slate-600">
-                                                        <span className="truncate max-w-[160px] font-medium">• {item.name} ({item.qty} {item.unit || 'Pcs'})</span>
-                                                        <span className="font-mono text-slate-800 font-semibold">{formatIDR(item.finalPrice * item.qty)}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                            <div className="mt-2 pt-2 border-t border-slate-200 flex justify-between font-bold text-slate-900">
-                                                <span>Total Pembelian BON</span>
-                                                <span>{formatIDR(selectedDebt.totalAmount)}</span>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 flex justify-between items-center">
-                                        <div>
-                                            <label className="text-[10px] text-rose-700 font-bold block uppercase tracking-wider">Sisa Piutang / Hutang</label>
-                                            <div className="text-xl md:text-2xl font-black text-rose-600">{formatIDR(selectedDebt.totalAmount - selectedDebt.amountPaid)}</div>
-                                        </div>
-                                    </div>
-
-                                    {/* Riwayat Pembayaran Angsuran */}
-                                    {selectedDebt.paymentHistory && selectedDebt.paymentHistory.length > 0 && (
-                                        <div className="bg-slate-50 p-3 rounded-xl max-h-36 overflow-y-auto border border-slate-200 text-xs">
-                                            <p className="font-bold text-slate-600 mb-2 uppercase text-[10px] tracking-wider">Riwayat Pembayaran / Cicilan:</p>
-                                            {selectedDebt.paymentHistory.map((ph, idx) => (
-                                                <div key={idx} className="flex justify-between text-xs text-slate-600 mb-2 border-b border-dashed border-slate-200 pb-1 last:border-0 last:pb-0 last:mb-0">
-                                                    <div className="flex flex-col">
-                                                        <span className="font-semibold">{parseWaktuToko(ph.date).toLocaleDateString('id-ID', { timeZone: STORE_TIME_ZONE })} {parseWaktuToko(ph.date).toLocaleTimeString('id-ID', { timeZone: STORE_TIME_ZONE, hour: '2-digit', minute: '2-digit' })}</span>
-                                                        {ph.note && <span className="text-[10px] italic text-slate-500">"{ph.note}"</span>}
-                                                    </div>
-                                                    <div className="text-right">
-                                                        <span className="font-bold text-emerald-600">{formatIDR(ph.amount)}</span>
-                                                        <div className="text-[10px] text-slate-400">{ph.method}</div>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {/* Pelunasan satu klik — jalur utama.
-                                        Form angsuran disembunyikan agar kasir tidak perlu
-                                        mengisi nominal, metode, dan catatan hanya untuk
-                                        melunasi BON yang sudah pasti jumlahnya. */}
-                                    <button
-                                        onClick={() => initiateSettleFull(selectedDebt)}
-                                        className="w-full flex items-center justify-center gap-2 bg-emerald-600 text-white py-3 rounded-xl font-extrabold hover:bg-emerald-700 shadow-sm transition-colors text-sm"
-                                    >
-                                        <CheckCircle2 size={16} />
-                                        Lunaskan Sisa {formatIDR(selectedDebt.totalAmount - selectedDebt.amountPaid)}
-                                    </button>
-
-                                    {!showInstallmentForm && (
+                        {layarLebar ? (
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 md:p-5 h-fit sticky top-6">
+                                <h3 className="font-bold text-base mb-3 text-slate-800">Detail & Pelunasan BON</h3>
+                                {selectedDebt ? isiDetailBon(selectedDebt) : (
+                                    <p className="text-slate-400 text-xs text-center py-3 md:py-6">Pilih transaksi BON dari daftar di samping untuk melihat rincian barang dan memproses angsuran / pelunasan piutang.</p>
+                                )}
+                            </div>
+                        ) : selectedDebt && createPortal(
+                            // HP/tablet: lembar bawah, supaya detail langsung terlihat
+                            // tanpa menggulir melewati seluruh daftar pelanggan.
+                            <div
+                                className="fixed inset-0 z-[9000] bg-black/40 flex items-end animate-fade-in"
+                                onClick={() => { setSelectedDebt(null); setShowInstallmentForm(false); }}
+                            >
+                                <div
+                                    role="dialog"
+                                    aria-modal="true"
+                                    aria-labelledby="judulDetailBon"
+                                    className="bg-white w-full max-h-[88dvh] overflow-y-auto touch-scroll rounded-t-2xl shadow-2xl px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+                                    onClick={e => e.stopPropagation()}
+                                >
+                                    <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-300" />
+                                    <div className="flex items-center justify-between mb-2.5">
+                                        <h3 id="judulDetailBon" className="teks-judul-bagian">Detail & Pelunasan BON</h3>
                                         <button
-                                            onClick={() => setShowInstallmentForm(true)}
-                                            className="w-full text-slate-500 text-xs hover:text-slate-700 py-1 underline decoration-dotted"
+                                            type="button"
+                                            aria-label="Tutup"
+                                            onClick={() => { setSelectedDebt(null); setShowInstallmentForm(false); }}
+                                            className="tombol tombol-hantu tombol-ikon tombol-kecil"
                                         >
-                                            Bayar sebagian / angsuran
+                                            <X size={18} />
                                         </button>
-                                    )}
-
-                                    {showInstallmentForm && (
-                                        <div className="space-y-3 pt-2 border-t border-slate-200">
-                                        <div>
-                                            <label htmlFor="repaymentAmount" className="text-xs font-semibold text-slate-700">Jumlah Pembayaran / Angsuran</label>
-                                            <input
-                                                id="repaymentAmount"
-                                                name="repaymentAmount"
-                                                type="text"
-                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm font-bold"
-                                                value={repaymentAmount}
-                                                onChange={e => setRepaymentAmount(numericInput(e.target.value))}
-                                                placeholder="Rp 0"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label htmlFor="repaymentMethod" className="text-xs font-semibold text-slate-700">Metode Bayar</label>
-                                            <select
-                                                id="repaymentMethod"
-                                                name="repaymentMethod"
-                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-medium"
-                                                value={repaymentMethod}
-                                                onChange={e => {
-                                                    setRepaymentMethod(e.target.value as PaymentMethod);
-                                                    setRepaymentBankId('');
-                                                }}
-                                            >
-                                                <option value={PaymentMethod.CASH}>Tunai</option>
-                                                <option value={PaymentMethod.TRANSFER}>Transfer</option>
-                                            </select>
-                                        </div>
-                                        {repaymentMethod === PaymentMethod.TRANSFER && (
-                                            <div>
-                                                <label htmlFor="repaymentBankId" className="text-xs font-semibold text-slate-700">Ke Rekening</label>
-                                                <select
-                                                    id="repaymentBankId"
-                                                    name="repaymentBankId"
-                                                    className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-medium"
-                                                    value={repaymentBankId}
-                                                    onChange={e => setRepaymentBankId(e.target.value)}
-                                                >
-                                                    <option value="">-- Pilih Rekening --</option>
-                                                    {banks.sort((a, b) => a.bankName.localeCompare(b.bankName)).map(b => (
-                                                        <option key={b.id} value={b.id}>{b.bankName} - {b.accountNumber}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                        )}
-                                        <div>
-                                            <label htmlFor="repaymentNote" className="text-xs font-semibold text-slate-700">Catatan Pelunasan (Opsional)</label>
-                                            <input
-                                                id="repaymentNote"
-                                                name="repaymentNote"
-                                                type="text"
-                                                className="w-full mt-1 px-3.5 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs"
-                                                value={repaymentNote}
-                                                onChange={e => setRepaymentNote(e.target.value)}
-                                                placeholder="Contoh: Cicilan BON ke-1"
-                                            />
-                                        </div>
-                                            <button
-                                                onClick={initiateRepaymentCustomer}
-                                                className="w-full bg-primary text-white py-2.5 rounded-xl font-bold hover:bg-primary/90 shadow-sm transition-all text-xs"
-                                            >
-                                                Simpan Pembayaran Sebagian
-                                            </button>
-                                        </div>
-                                    )}
-
-                                    <button
-                                        onClick={() => { setSelectedDebt(null); setShowInstallmentForm(false); }}
-                                        className="w-full text-slate-400 text-xs hover:text-slate-600 py-1"
-                                    >
-                                        Tutup
-                                    </button>
+                                    </div>
+                                    {isiDetailBon(selectedDebt)}
                                 </div>
-                            ) : (
-                                <p className="text-slate-400 text-xs text-center py-3 md:py-6">Pilih transaksi BON dari daftar di samping untuk melihat rincian barang dan memproses angsuran / pelunasan piutang.</p>
-                            )}
-                        </div>
+                            </div>,
+                            document.body
+                        )}
                     </div>
                 )
             }
@@ -3704,14 +3911,13 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     <button onClick={() => setCfType(CashFlowType.IN)} className={`flex-1 py-1.5 rounded-md text-sm font-medium transition-all ${cfType === CashFlowType.IN ? 'bg-white shadow text-green-600' : 'text-slate-500'}`}>Uang Masuk</button>
                                 </div>
                                 <label htmlFor="cfAmount" className="sr-only">Jumlah</label>
-                                <input
+                                <InputNominal
                                     id="cfAmount"
                                     name="cfAmount"
-                                    type="text"
                                     placeholder="Jumlah (Rp)"
                                     className="w-full px-4 py-2 border border-slate-200 rounded-lg outline-none focus:border-blue-500"
                                     value={cfAmount}
-                                    onChange={e => setCfAmount(numericInput(e.target.value))}
+                                    onChange={d => setCfAmount(d)}
                                 />
 
                                 {/* Category Selection */}
@@ -3814,15 +4020,15 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
             {/* DETAIL MODAL */}
             {
                 detailTransaction && createPortal(
-                    <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/40 backdrop-blur-md z-[99999] flex items-center justify-center p-4 overflow-y-auto">
-                        <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
-                            <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                                <h3 className="font-bold text-slate-800">
+                    <div className="fixed inset-0 top-0 left-0 right-0 bottom-0 bg-black/40 backdrop-blur-md z-[99999] flex items-center justify-center p-2.5 md:p-4 overflow-hidden">
+                        <div className="bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col shadow-xl overflow-hidden">
+                            <div className="px-3.5 py-3 md:p-4 border-b border-slate-100 flex justify-between items-center gap-2 bg-slate-50 shrink-0">
+                                <h3 className="font-bold text-sm md:text-base text-slate-800 truncate">
                                     Detail Transaksi {detailTransaction.invoiceNumber ? `(${detailTransaction.invoiceNumber})` : `#${detailTransaction.id.substring(0, 8)}`}
                                 </h3>
-                                <button onClick={() => setDetailTransaction(null)}><X size={20} className="text-slate-400" /></button>
+                                <button onClick={() => setDetailTransaction(null)} aria-label="Tutup" className="shrink-0 p-1"><X size={18} className="text-slate-400" /></button>
                             </div>
-                            <div className="p-3 md:p-6 max-h-[70vh] overflow-y-auto">
+                            <div className="p-3 md:p-6 flex-1 min-h-0 overflow-y-auto text-xs md:text-sm">
                                 {detailTransaction.is_manual_entry && (
                                     <div className="mb-4 p-3.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl text-xs space-y-1.5 text-amber-900 shadow-2xs">
                                         <div className="font-black text-amber-900 flex items-center gap-1.5 text-xs">
@@ -3839,7 +4045,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                         </div>
                                     </div>
                                 )}
-                                <div className="grid grid-cols-2 gap-4 mb-3 md:mb-6 text-sm">
+                                <div className="grid grid-cols-2 gap-2.5 md:gap-4 mb-3 md:mb-6 text-xs md:text-sm">
                                     <div>
                                         <span className="text-slate-500 block text-xs">Waktu Transaksi</span>
                                         <span className="font-medium text-slate-900">
@@ -4018,7 +4224,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     })()}
                                 </div>
                             </div>
-                            <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center">
+                            <div className="p-3 md:p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center gap-2 shrink-0">
                                 {/* Tombol ini dulu hanya untuk OWNER/SUPERADMIN, padahal
                                     tombol Hapus di daftar transaksi di belakangnya selalu
                                     terlihat oleh semua peran. Jadi layar yang sama memberi
@@ -4026,33 +4232,33 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     keduanya sama, dan servernya pun mengizinkan. */}
                                 <button
                                     onClick={() => handleDeleteTransaction(detailTransaction.id)}
-                                    className="text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors"
+                                    className="text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors shrink-0"
                                     title="Hapus Transaksi"
                                 >
-                                    <Trash2 size={20} />
+                                    <Trash2 size={18} className="md:size-5" />
                                 </button>
-                                <div className="flex justify-end gap-2 ml-auto flex-wrap">
+                                <div className="flex justify-end gap-1.5 md:gap-2 ml-auto flex-wrap">
                                     {detailTransaction.type !== TransactionType.RETURN && (
                                         <button
                                             onClick={() => setTambahPesananTx(detailTransaction)}
-                                            className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-100 flex items-center gap-2"
+                                            className="bg-indigo-50 border border-indigo-300 text-indigo-700 px-2.5 py-1.5 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-bold hover:bg-indigo-100 flex items-center gap-1.5 md:gap-2"
                                             title="Reopen transaksi untuk menambah pesanan barang baru"
                                         >
-                                            <RefreshCw size={16} /> Tambah Pesanan
+                                            <RefreshCw size={14} className="md:size-4" /> Tambah Pesanan
                                         </button>
                                     )}
                                     {detailTransaction.type !== TransactionType.RETURN && (
                                         <button
                                             onClick={() => openReturnTxModal(detailTransaction)}
-                                            className="bg-orange-50 border border-orange-300 text-orange-700 px-4 py-2 rounded-lg text-sm font-bold hover:bg-orange-100 flex items-center gap-2"
+                                            className="bg-orange-50 border border-orange-300 text-orange-700 px-2.5 py-1.5 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-bold hover:bg-orange-100 flex items-center gap-1.5 md:gap-2"
                                         >
-                                            <RotateCcw size={16} /> Retur
+                                            <RotateCcw size={14} className="md:size-4" /> Retur
                                         </button>
                                     )}
-                                    <button onClick={() => printBluetoothInvoice(detailTransaction)} className="bg-green-50 border border-green-200 text-green-700 px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 hover:bg-green-100">
-                                        <Bluetooth size={16} /> Struk BT
+                                    <button onClick={() => printBluetoothInvoice(detailTransaction)} className="bg-green-50 border border-green-200 text-green-700 px-2.5 py-1.5 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-bold flex items-center gap-1.5 md:gap-2 hover:bg-green-100">
+                                        <Bluetooth size={14} className="md:size-4" /> Struk BT
                                     </button>
-                                    <button onClick={() => setDetailTransaction(null)} className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-primary/90">Tutup</button>
+                                    <button onClick={() => setDetailTransaction(null)} className="bg-primary text-white px-3 py-1.5 md:px-4 md:py-2 rounded-lg text-xs md:text-sm font-bold hover:bg-primary/90">Tutup</button>
                                 </div>
                             </div>
                         </div>
@@ -4084,7 +4290,7 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                 <button onClick={() => setDetailPurchase(null)}><X size={20} className="text-slate-400" /></button>
                             </div>
                             <div className="p-3 md:p-6 max-h-[70vh] overflow-y-auto">
-                                <div className="grid grid-cols-2 gap-4 mb-3 md:mb-6 text-sm">
+                                <div className="grid grid-cols-2 gap-2.5 md:gap-4 mb-3 md:mb-6 text-xs md:text-sm">
                                     <div>
                                         <span className="text-slate-500 block text-xs">Waktu Pembelian</span>
                                         <span className="font-medium text-slate-900">
@@ -4503,13 +4709,12 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                             </div>
                                             <div>
                                                 <label className="block text-sm font-medium text-slate-700 mb-1">Total Belanja (Rp)</label>
-                                                <input
+                                                <InputNominal
                                                     id="purchaseAmountManual"
                                                     name="purchaseAmountManual"
-                                                    type="text"
                                                     className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                                     value={purchaseForm.amount}
-                                                    onChange={e => setPurchaseForm({ ...purchaseForm, amount: numericInput(e.target.value) })}
+                                                    onChange={d => setPurchaseForm({ ...purchaseForm, amount: d })}
                                                 />
                                             </div>
                                         </>
@@ -4517,15 +4722,13 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
 
                                     <div className="border-t border-slate-200 pt-4 mt-4">
                                         <label className="block text-sm font-medium text-slate-700 mb-1">Dibayar (Rp)</label>
-                                        <input
+                                        <InputNominal
                                             id="purchasePaid"
                                             name="purchasePaid"
-                                            type="text"
                                             className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
                                             placeholder="0 jika tempo"
                                             value={purchaseForm.paid}
-                                            onChange={e => {
-                                                const val = numericInput(e.target.value);
+                                            onChange={val => {
                                                 const numVal = parseFloat(val) || 0;
 
                                                 let total = 0;
@@ -4763,13 +4966,12 @@ export const Finance: React.FC<FinanceProps> = ({ currentUser, defaultTab = 'his
                                     <div className="space-y-4">
                                         <div>
                                             <label htmlFor="returnPurchaseManualAmount" className="block text-sm font-medium text-slate-700 mb-1">Nominal Refund (Rp)</label>
-                                            <input
+                                            <InputNominal
                                                 id="returnPurchaseManualAmount"
                                                 name="returnPurchaseManualAmount"
-                                                type="text"
                                                 className="w-full border border-slate-300 p-2 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-lg font-bold"
                                                 value={returnPurchaseManualAmount}
-                                                onChange={e => setReturnPurchaseManualAmount(numericInput(e.target.value))}
+                                                onChange={d => setReturnPurchaseManualAmount(d)}
                                                 placeholder="0"
                                             />
                                             <p className="text-xs text-slate-500 mt-1">Masukkan jumlah uang yang dikembalikan oleh supplier.</p>

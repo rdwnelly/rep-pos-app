@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { LogOut, Menu, X, Wifi, WifiOff, CloudUpload, CloudOff } from 'lucide-react';
 import { UserRole } from '../types';
-import { navItemsFor } from './navItems';
+import { navGroupsFor } from './navItems';
 import { BottomNav } from './BottomNav';
 import { LoadFailureBanner } from './LoadFailureBanner';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -28,7 +28,7 @@ const NavItem = React.memo<{
   return (
     <button
       onClick={() => onNavigate(item.id)}
-      className={`w-full flex items-center ${isSidebarOpen ? 'justify-start gap-2.5 sm:gap-3' : 'justify-center'} px-3 sm:px-4 py-2 sm:py-3 rounded-xl transition-all duration-150 ${isActive
+      className={`w-full flex items-center ${isSidebarOpen ? 'justify-start gap-2.5 sm:gap-3' : 'justify-center'} px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl transition-all duration-150 ${isActive
         ? 'bg-white text-primary shadow-lg shadow-black/10'
         : 'text-white/80 hover:bg-white/10 hover:text-white'
         }`}
@@ -36,7 +36,9 @@ const NavItem = React.memo<{
     >
       <Icon className="w-4.5 h-4.5 sm:w-5 sm:h-5 flex-shrink-0" />
       {isSidebarOpen && (
-        <span className="font-medium text-xs sm:text-sm whitespace-nowrap transition-opacity duration-150">
+        // Boleh turun baris: "Riwayat Transaksi Pelanggan" lebih lebar dari
+        // sidebar 256px, dan terpotong lebih buruk daripada dua baris.
+        <span className="min-w-0 text-left font-medium text-xs sm:text-sm leading-tight transition-opacity duration-150">
           {item.label}
         </span>
       )}
@@ -96,11 +98,11 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
 
   // Daftar menu dibaca dari navItems.ts agar sidebar dan bilah bawah
   // tidak punya dua salinan yang bisa melenceng.
-  const navItems = useMemo(() => navItemsFor(userRole), [userRole]);
+  const navGroups = useMemo(() => navGroupsFor(userRole), [userRole]);
 
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden">
+    <div className="flex h-[100dvh] bg-slate-100 overflow-hidden">
       {/* Mobile Sidebar Overlay */}
       {mobileMenuOpen && (
         <div
@@ -153,16 +155,39 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
           </button>
         </div>
 
-        <nav className="flex-1 p-4 pt-2 space-y-2 overflow-y-auto overflow-x-hidden sidebar-scroll">
-          {navItems.map((item) => (
-            <NavItem
-              key={item.id}
-              item={item}
-              isActive={activePage === item.id}
-              isSidebarOpen={isSidebarOpen || (typeof window !== 'undefined' && window.innerWidth < 768)} // Always show labels on mobile
-              onNavigate={onNavigate}
-            />
-          ))}
+        <nav className="flex-1 p-4 pt-2 overflow-y-auto overflow-x-hidden sidebar-scroll" aria-label="Menu utama">
+          {navGroups.map((group, idx) => {
+            // Label selalu tampil di laci menu HP, walau sidebar desktop diciutkan.
+            const tampilLabel = isSidebarOpen || mobileMenuOpen;
+            return (
+              <section key={group.id} aria-labelledby={`nav-${group.id}`} className={idx > 0 ? 'mt-4' : ''}>
+                {tampilLabel ? (
+                  <h2
+                    id={`nav-${group.id}`}
+                    className="px-3 sm:px-4 pt-1 pb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/50 whitespace-nowrap"
+                  >
+                    {group.label}
+                  </h2>
+                ) : (
+                  // Sidebar diciutkan: judul diganti garis tipis, tapi tetap
+                  // terbaca pembaca layar.
+                  <h2 id={`nav-${group.id}`} className="sr-only">{group.label}</h2>
+                )}
+                {!tampilLabel && idx > 0 && <div className="mx-3 mb-3 border-t border-white/15" aria-hidden="true" />}
+                <div className="space-y-1">
+                  {group.items.map((item) => (
+                    <NavItem
+                      key={item.id}
+                      item={item}
+                      isActive={activePage === item.id}
+                      isSidebarOpen={tampilLabel}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </nav>
 
         <div className="p-4 border-t border-white/10">

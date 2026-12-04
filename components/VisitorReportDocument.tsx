@@ -243,7 +243,7 @@ export const VisitorReportDocument = React.forwardRef<HTMLDivElement, VisitorRep
                     <td style={td}>{SEGMENT_LABEL[seg] || seg}</td>
                     <td style={tdNum}>{formatNumber(pax)}</td>
                     <td style={tdNum}>
-                      {ringkasan.pax > 0 ? `${((pax / ringkasan.pax) * 100).toFixed(1)}%` : '-'}
+                      {ringkasan.pax > 0 ? `${formatNumber(((pax / ringkasan.pax) * 100), 1)}%` : '-'}
                     </td>
                   </tr>
                 ))}

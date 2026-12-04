@@ -40,7 +40,7 @@ export default {
                     '0%': { opacity: '0', transform: 'translateY(10px)' },
                     '100%': { opacity: '1', transform: 'translateY(0)' },
                 },
-                // Dipakai panel modal (TransferHistory, ReturnHistory,
+                // Dipakai panel modal (TransferHistory,
                 // TravelAgentCommission). Sebelumnya `animate-scale-up`
                 // dirujuk di tiga layar tapi tidak pernah didefinisikan di
                 // sini, jadi kelasnya tidak menghasilkan CSS apa pun.

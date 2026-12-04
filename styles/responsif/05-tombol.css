@@ -1,0 +1,92 @@
+/* ==========================================================================
+   05 · TOMBOL
+   ==========================================================================
+   Aturan tombol di HP:
+   1. Tinggi minimum --tinggi-sentuh (40px), supaya mudah diketuk jempol.
+   2. Satu tombol UTAMA per bagian. Aksi lain masuk menu "⋯"
+      (components/responsif/MenuLainnya) — jangan menjajarkan 4–5 tombol
+      berwarna yang turun beberapa baris.
+   3. Tombol utama di HP mengisi sisa lebar baris (.baris-aksi).
+
+   Pakai: <button className="tombol tombol-utama">Simpan</button>
+   atau komponen <Tombol varian="utama"> di components/responsif.
+   ========================================================================== */
+
+.tombol {
+    @apply inline-flex items-center justify-center gap-1.5 px-3.5 md:px-4 font-bold text-xs md:text-sm leading-tight whitespace-nowrap select-none transition-colors;
+    min-height: var(--tinggi-sentuh);
+    border-radius: var(--radius-tombol);
+}
+
+.tombol:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.tombol:disabled {
+    @apply opacity-60 cursor-not-allowed;
+}
+
+.tombol:focus-visible {
+    @apply outline-none ring-2 ring-offset-1 ring-amber-500;
+}
+
+/* Ukuran */
+.tombol-kecil {
+    @apply px-2.5 text-[11px] md:text-xs gap-1;
+    min-height: var(--tinggi-sentuh-kecil);
+    border-radius: 0.625rem;
+}
+
+/* Tombol ikon saja (wajib diberi aria-label) */
+.tombol-ikon {
+    @apply px-0 shrink-0;
+    min-width: var(--tinggi-sentuh);
+}
+
+/* Varian warna */
+.tombol-utama {
+    @apply bg-primary text-white shadow-sm hover:bg-primary-hover;
+}
+
+.tombol-aksen {
+    @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700;
+}
+
+.tombol-kedua {
+    @apply bg-white text-slate-700 border border-slate-200 hover:bg-slate-50;
+}
+
+.tombol-lembut {
+    @apply bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200;
+}
+
+.tombol-sukses {
+    @apply bg-emerald-600 text-white shadow-sm hover:bg-emerald-700;
+}
+
+.tombol-bahaya {
+    @apply bg-rose-600 text-white shadow-sm hover:bg-rose-700;
+}
+
+.tombol-hantu {
+    @apply bg-transparent text-slate-600 hover:bg-slate-100;
+}
+
+.tombol-wa {
+    @apply text-white shadow-sm;
+    background-color: #25d366;
+}
+
+.tombol-wa:hover:not(:disabled) {
+    background-color: #20ba5a;
+}
+
+/* Baris aksi: di HP tombol pertama (utama) mengisi sisa lebar, menu "⋯"
+   di ujung kanan. Di laptop tombol-tombol berjajar seukuran isinya. */
+.baris-aksi {
+    @apply flex items-stretch gap-2;
+}
+
+.baris-aksi > .tombol:first-child {
+    @apply flex-1 md:flex-none;
+}

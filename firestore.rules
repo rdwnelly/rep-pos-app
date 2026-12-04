@@ -4,8 +4,26 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ─── Helper Functions ────────────────────────────────────────
-    function isAuthenticated() {
+    // Sekadar punya sesi login.
+    function isLoggedIn() {
       return request.auth != null;
+    }
+
+    // "Staf resmi": login DAN punya salah satu peran toko.
+    //
+    // Dulu fungsi ini hanya `request.auth != null`. Padahal konfigurasi
+    // Firebase web memang publik (ada di bundel JS situs dan di riwayat
+    // repo), dan pendaftaran email/kata sandi aktif karena layar
+    // Pengaturan membuat akun dari sisi klien. Siapa pun bisa mendaftar
+    // akun sendiri lewat REST API, lalu membaca — bahkan menghapus —
+    // transaksi, arus kas, pelanggan, dan seterusnya.
+    //
+    // Akun tanpa peran (tanpa claim `role` dan tanpa dokumen users/{uid})
+    // membuat getUserRole() gagal dievaluasi, dan kegagalan evaluasi
+    // berarti DITOLAK. Pemeriksaan `in [...]` juga menolak peran asing.
+    function isAuthenticated() {
+      return isLoggedIn()
+        && getUserRole() in ['SUPERADMIN', 'OWNER', 'ADMIN', 'CASHIER', 'GUDANG'];
     }
 
     // Peran dibaca dari custom claim pada ID token: 0 document read,
@@ -40,7 +58,10 @@ service cloud.firestore {
     // Setiap user login bisa baca data dirinya sendiri.
     // Hanya SUPERADMIN yang bisa baca semua user.
     match /users/{userId} {
-      allow read: if isAuthenticated() && (request.auth.uid == userId || getUserRole() == 'SUPERADMIN');
+      // Membaca dokumen diri sendiri cukup login: layar masuk membaca
+      // dokumen ini untuk MENGETAHUI peran, jadi tidak boleh mensyaratkan
+      // peran. Isinya hanya data akun itu sendiri.
+      allow read: if isLoggedIn() && (request.auth.uid == userId || getUserRole() == 'SUPERADMIN');
 
       // Password dikelola sepenuhnya oleh Firebase Auth. Menyimpan
       // password (plaintext maupun hash) di dokumen Firestore tidak

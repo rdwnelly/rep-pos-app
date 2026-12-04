@@ -1,0 +1,59 @@
+/* ==========================================================================
+   04 · TATA LETAK — halaman, kartu, kisi (grid)
+   ==========================================================================
+   Pola umum di HP: SATU kolom yang ditumpuk, kecuali angka ringkasan
+   (2 kolom) dan kolom isian pendek (tanggal + nama berdampingan).
+   ========================================================================== */
+
+/* Tumpukan bagian-bagian halaman dengan jarak seragam */
+.tumpukan {
+    display: flex;
+    flex-direction: column;
+    gap: var(--jarak-bagian);
+}
+
+/* Kartu: wadah putih untuk satu bagian halaman */
+.kartu {
+    @apply bg-white border border-slate-200 shadow-sm p-3 md:p-5;
+    border-radius: var(--radius-kartu);
+}
+
+/* Kartu tanpa padding (isi berupa daftar/tabel yang menempel ke tepi) */
+.kartu-rapat {
+    @apply bg-white border border-slate-200 shadow-sm overflow-hidden;
+    border-radius: var(--radius-kartu);
+}
+
+/* Kepala kartu: judul di kiri, aksi kecil di kanan */
+.kepala-kartu {
+    @apply flex items-center justify-between gap-3 mb-3 md:mb-4;
+}
+
+/* Ubin angka ringkasan: 2 kolom di HP, 4 di laptop */
+.kisi-ringkas {
+    @apply grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4;
+}
+
+/* Kolom isian berpasangan: 2 kolom di HP, berjajar bebas di laptop */
+.kisi-isian {
+    @apply grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-end md:gap-4;
+}
+
+/* Kolom isian yang perlu selebar layar di HP (mis. catatan) */
+.kisi-isian > .penuh-di-hp {
+    @apply col-span-2;
+}
+
+/* Dua panel: ditumpuk di HP, berdampingan di laptop */
+.kisi-dua {
+    @apply grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-6;
+}
+
+/* Daftar bergaris (pengganti tabel di HP): satu baris per item */
+.daftar-baris {
+    @apply divide-y divide-slate-100;
+}
+
+.daftar-baris > * {
+    @apply px-3 py-2.5;
+}

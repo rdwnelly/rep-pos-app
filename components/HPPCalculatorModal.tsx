@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Plus, Trash2, Calculator, CheckCircle2 } from 'lucide-react';
 import { formatIDR } from '../utils';
 
+import { InputNominal } from './InputNominal';
 interface Ingredient {
   id: string;
   name: string;
@@ -83,7 +84,7 @@ export const HPPCalculatorModal: React.FC<HPPCalculatorModalProps> = ({ isOpen, 
                   </div>
                   <div className="w-1/3 relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">Rp</span>
-                    <input type="number" placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={ing.cost} onChange={e => updateIngredient(ing.id, 'cost', Number(e.target.value))} />
+                    <InputNominal placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={ing.cost} onChange={d => updateIngredient(ing.id, 'cost', Number(d) || 0)} />
                   </div>
                   <button onClick={() => handleRemoveIngredient(ing.id)} className="p-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"><Trash2 size={16} /></button>
                 </div>
@@ -99,14 +100,14 @@ export const HPPCalculatorModal: React.FC<HPPCalculatorModalProps> = ({ isOpen, 
                 <label className="text-xs text-slate-500 mb-1 block">Kemasan / Porsi</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">Rp</span>
-                  <input type="number" placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={overhead.packaging} onChange={e => setOverhead({ ...overhead, packaging: Number(e.target.value) })} />
+                  <InputNominal placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={overhead.packaging} onChange={d => setOverhead({ ...overhead, packaging: Number(d) || 0 })} />
                 </div>
               </div>
               <div>
                 <label className="text-xs text-slate-500 mb-1 block">Lainnya (Gas/Staf) / Porsi</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">Rp</span>
-                  <input type="number" placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={overhead.other} onChange={e => setOverhead({ ...overhead, other: Number(e.target.value) })} />
+                  <InputNominal placeholder="0" className="w-full border border-slate-300 pl-8 pr-3 py-2 rounded-lg text-sm outline-none focus:border-primary" value={overhead.other} onChange={d => setOverhead({ ...overhead, other: Number(d) || 0 })} />
                 </div>
               </div>
             </div>
