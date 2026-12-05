@@ -425,25 +425,38 @@ export const FirestoreService = {
     saveEntity<BankAccount>("banks", bank),
   deleteBank: async (id: string) => deleteDoc(doc(collectionRef("banks"), id)),
 
+  /**
+   * Unit usaha & produk: tulisan dibungkus queueWrite, sama seperti
+   * transaksi kasir.
+   *
+   * Dulu `await setDoc` biasa: saat internet mati promise-nya baru
+   * selesai setelah server mengakui, jadi jendela "Tambah Produk" tampak
+   * macet. Pengguna menekan Simpan lagi atau mengetik ulang — dan setiap
+   * kali Firestore mengantrekan dokumen BARU. Begitu online semuanya
+   * terkirim: produk dan unit usaha dobel. Kini offline langsung kembali
+   * (tulisan tetap aman di antrean IndexedDB), dan layar Produk memberi
+   * setiap formulir ID tetap supaya simpan ulang menimpa dokumen yang
+   * sama.
+   */
   getCategories: async (): Promise<Category[]> =>
     getCollection<Category>("categories"),
   saveCategory: async (category: Category) =>
-    saveEntity<Category>("categories", category),
+    queueWrite(saveEntity<Category>("categories", category), `Unit usaha ${category.name}`),
   updateCategory: async (category: Category) =>
-    saveEntity<Category>("categories", category),
+    queueWrite(saveEntity<Category>("categories", category), `Unit usaha ${category.name}`),
   deleteCategory: async (id: string) =>
-    deleteDoc(doc(collectionRef("categories"), id)),
+    queueWrite(deleteDoc(doc(collectionRef("categories"), id)), `Hapus unit usaha ${id}`),
 
   getProducts: async (): Promise<Product[]> =>
     getCollection<Product>("products"),
   saveProduct: async (product: Product) =>
-    saveEntity<Product>("products", product),
+    queueWrite(saveEntity<Product>("products", product), `Produk ${product.name}`),
   updateProduct: async (product: Product) =>
-    saveEntity<Product>("products", product),
+    queueWrite(saveEntity<Product>("products", product), `Produk ${product.name}`),
   deleteProduct: async (id: string) =>
-    deleteDoc(doc(collectionRef("products"), id)),
+    queueWrite(deleteDoc(doc(collectionRef("products"), id)), `Hapus produk ${id}`),
   saveProductsBulk: async (newProducts: Product[]) =>
-    saveEntityBulk<Product>("products", newProducts),
+    queueWrite(saveEntityBulk<Product>("products", newProducts), `${newProducts.length} produk`),
 
   /**
    * Pelanggan & supplier: tinggal BACA saja.

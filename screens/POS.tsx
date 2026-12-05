@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Search, Trash2, User, Plus, Minus, ShoppingBag, Printer, CreditCard, Banknote, Clock, ScanLine, StickyNote, Image as ImageIcon, X, ChevronLeft, ClipboardList, CheckCircle, BadgePercent, Receipt } from 'lucide-react';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
-import { Product, CartItem, PaymentStatus, Transaction, PaymentMethod, User as UserType, Customer, StoreSettings, TransactionType, Category, TravelBookingCommission, CommissionMethod, CommissionStatus, OpenBill } from '../types';
+import { Product, CartItem, PaymentStatus, Transaction, PaymentMethod, User as UserType, Customer, StoreSettings, TransactionType, Category, TravelBookingCommission, CommissionMethod, CommissionStatus, OpenBill, VisitorLog } from '../types';
 import { formatIDR, formatNumber, generateId, formatDate, toCanonicalDate, toCanonicalDay } from '../utils';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
@@ -13,6 +13,7 @@ import { QrisPaymentModal } from '../components/QrisPaymentModal';
 import { BankSelectorGrid } from '../components/BankSelectorGrid';
 import { VisitorLogModal, VisitorPrefill } from '../components/VisitorLogModal';
 import { analyzeVisitorServices } from '../utils/visitorEstimate';
+import { tandaTiketKeranjang } from '../utils/asalPengunjung';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { periksaBon, sisaBonPelanggan, bisaDibebaniBon, metodeBon } from '../utils/batasBon';
@@ -108,9 +109,21 @@ export const POS: React.FC = () => {
   const [showOpenBillsModal, setShowOpenBillsModal] = useState(false);
   const [openBillSearch, setOpenBillSearch] = useState('');
 
-  // Pendataan pengunjung muncul setelah keranjang direset, agar kasir
-  // tidak tertahan dan dapat langsung melayani antrean berikutnya.
-  const [visitorPrefill, setVisitorPrefill] = useState<VisitorPrefill | null>(null);
+  // Pendataan pengunjung WAJIB sebelum transaksi bertiket disimpan.
+  //
+  // Dulu formulirnya muncul SETELAH transaksi tersimpan dan bisa
+  // dilewati; hari yang tidak didata hanya bisa direkam sebagai estimasi
+  // berasal "BELUM DIDATA". Kini handleCheckout berhenti dulu dan
+  // meminta formulir ini (visitorGate). Isiannya disimpan di
+  // visitorDraftRef — beserta penanda tiket di keranjang — lalu ditulis
+  // ke Firestore bersama nomor faktur begitu transaksi berhasil.
+  // Satu catatan per asal daerah: tamu dalam satu transaksi bisa dari
+  // beberapa provinsi/negara (lihat VisitorLogModal).
+  const [visitorGate, setVisitorGate] = useState<{ prefill: VisitorPrefill; tanda: string; awal?: VisitorLog[] } | null>(null);
+  const visitorDraftRef = useRef<{ logs: VisitorLog[]; tanda: string } | null>(null);
+  // Cadangan: formulir setelah transaksi, hanya bila penyimpanan
+  // otomatis di atas ditolak server — isiannya ikut dibawa.
+  const [visitorPrefill, setVisitorPrefill] = useState<(VisitorPrefill & { awal?: VisitorLog[] }) | null>(null);
 
   // Create/Edit Open Bill Popup Modal State
   const [showCreateOpenBillModal, setShowCreateOpenBillModal] = useState(false);
@@ -122,6 +135,7 @@ export const POS: React.FC = () => {
   // Reset Cart & Open Bill State
   const resetCartAndState = () => {
     setCart([]);
+    visitorDraftRef.current = null;
     setActiveOpenBillId(null);
     setSelectedCustomerId('');
     setCustomerName('Pelanggan Umum');
@@ -628,6 +642,34 @@ export const POS: React.FC = () => {
       return;
     }
 
+    // ── Data Pengunjung wajib untuk Tiket Masuk / Tarif Masuk ───────
+    // Diminta SETELAH validasi pembayaran (supaya kasir tidak mengisi
+    // formulir lalu ditolak karena uang kurang) dan SEBELUM batas BON,
+    // supaya konfirmasi BON tidak muncul dua kali. Isian hanya berlaku
+    // untuk tiket yang sama; keranjang berubah → formulir diminta lagi
+    // dengan isian sebelumnya sebagai awal.
+    const infoTiket = analyzeVisitorServices(cart, categories);
+    if (infoTiket.serviceTypes.length > 0) {
+      const tanda = tandaTiketKeranjang(infoTiket);
+      if (visitorDraftRef.current?.tanda !== tanda) {
+        setVisitorGate({
+          tanda,
+          awal: visitorDraftRef.current?.logs,
+          prefill: {
+            ticketRevenue: infoTiket.revenue,
+            suggestedPax: infoTiket.suggestedPax,
+            suggestedChild: infoTiket.suggestedChild,
+            ticketRevenueChild: infoTiket.revenueChild,
+            serviceTypes: infoTiket.serviceTypes,
+            soldSummary: infoTiket.soldSummary,
+            agentId: selectedTravelAgentId || undefined,
+            agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
+          },
+        });
+        return;
+      }
+    }
+
     // ── Batas BON ─────────────────────────────────────────────────
     // Diperiksa SETELAH semua validasi lain dan SEBELUM dokumennya
     // dibangun, supaya tidak ada transaksi separuh jadi kalau ditolak.
@@ -754,6 +796,7 @@ export const POS: React.FC = () => {
 
       // Data pengunjung dikumpulkan dari keranjang SEBELUM direset.
       const visitorInfo = analyzeVisitorServices(cart, categories);
+      const draftPengunjung = visitorDraftRef.current;
 
       // Reset
       resetCartAndState();
@@ -761,23 +804,51 @@ export const POS: React.FC = () => {
       searchInputRef.current?.focus();
       setShowSuccessModal(true);
 
-      // Ada Tiket Masuk atau Tarif Masuk terjual -> minta pendataan tamu.
+      // Ada Tiket Masuk atau Tarif Masuk terjual -> simpan data tamu
+      // yang sudah diisi kasir sebelum pembayaran, kini dengan nomor
+      // fakturnya.
       //
       // Hanya dua layanan itu yang dihitung sebagai kunjungan. Keranjang
-      // berisi paket tour atau sewa kostum saja tidak lagi memunculkan
-      // form ini: kostum adalah layanan tambahan bagi tamu yang sudah
-      // didata saat membeli tiketnya, dan paket tidak berarti jumlah orang.
+      // berisi paket tour atau sewa kostum saja tidak memerlukan data
+      // ini: kostum adalah layanan tambahan bagi tamu yang sudah didata
+      // saat membeli tiketnya, dan paket tidak berarti jumlah orang.
       if (visitorInfo.serviceTypes.length > 0) {
-        setVisitorPrefill({
+        const prefillPengunjung: VisitorPrefill = {
           transactionId: savedTransaction?.id || txToPrint.id,
           invoiceNumber: savedTransaction?.invoiceNumber || txToPrint.invoiceNumber,
           ticketRevenue: visitorInfo.revenue,
           suggestedPax: visitorInfo.suggestedPax,
+          suggestedChild: visitorInfo.suggestedChild,
+          ticketRevenueChild: visitorInfo.revenueChild,
           serviceTypes: visitorInfo.serviceTypes,
           soldSummary: visitorInfo.soldSummary,
           agentId: selectedTravelAgentId || undefined,
           agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
-        });
+        };
+        if (draftPengunjung) {
+          const sekarang = toCanonicalDate();
+          // Pendapatan tiket sudah dibagi per asal di formulir (jumlahnya
+          // tepat sama dengan visitorInfo.revenue), jadi tidak ditimpa.
+          const logPengunjung: VisitorLog[] = draftPengunjung.logs.map((l) => ({
+            ...l,
+            date: sekarang,
+            createdAt: sekarang,
+            transactionId: prefillPengunjung.transactionId,
+            invoiceNumber: prefillPengunjung.invoiceNumber,
+          }));
+          // Tidak ditunggu: saat internet putus Firestore menahan tulisan
+          // ini dan mengirimnya nanti, kasir tidak boleh tertahan. Yang
+          // ditangkap hanya penolakan server — formulir dibuka lagi
+          // dengan isian yang sama supaya kasir tinggal menyimpan ulang.
+          Promise.all(logPengunjung.map((l) => StorageService.saveVisitorLog(l))).catch((err) => {
+            console.error('Data pengunjung gagal disimpan otomatis:', err);
+            setVisitorPrefill({ ...prefillPengunjung, awal: logPengunjung });
+          });
+        } else {
+          // Seharusnya tidak terjadi (handleCheckout meminta formulir
+          // lebih dulu); tetap jaga agar kunjungan tidak hilang.
+          setVisitorPrefill(prefillPengunjung);
+        }
       }
 
       // Auto close after 3 seconds
@@ -1948,12 +2019,33 @@ export const POS: React.FC = () => {
         document.body
       )}
 
-      {/* Pendataan kunjungan wisatawan setelah penjualan tiket masuk */}
+      {/* Data Pengunjung WAJIB sebelum transaksi bertiket disimpan */}
+      <VisitorLogModal
+        key={visitorGate?.tanda || 'visitor-gate-idle'}
+        isOpen={!!visitorGate}
+        wajibSebelumBayar
+        onClose={() => setVisitorGate(null)}
+        prefill={visitorGate?.prefill}
+        awal={visitorGate?.awal}
+        recordedById={currentUser.id || ''}
+        recordedByName={currentUser.name || 'Kasir'}
+        onLanjutBayar={(logs) => {
+          if (!visitorGate) return;
+          visitorDraftRef.current = { logs, tanda: visitorGate.tanda };
+          setVisitorGate(null);
+          // Masih dalam klik kasir, jadi printer Bluetooth tetap boleh
+          // disambungkan oleh handleCheckout.
+          void handleCheckout();
+        }}
+      />
+
+      {/* Cadangan: data pengunjung yang ditolak server saat disimpan otomatis */}
       <VisitorLogModal
         key={visitorPrefill?.transactionId || 'visitor-idle'}
         isOpen={!!visitorPrefill}
         onClose={() => setVisitorPrefill(null)}
         prefill={visitorPrefill || undefined}
+        awal={visitorPrefill?.awal}
         recordedById={currentUser.id || ''}
         recordedByName={currentUser.name || 'Kasir'}
       />

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
 import { Product, Category, UserRole } from '../types';
-import { formatIDR, formatNumber, exportToCSV, generateSKU, compressImage, exportToExcel, toCanonicalDay } from '../utils';
+import { formatIDR, formatNumber, exportToCSV, generateSKU, generateUUID, compressImage, exportToExcel, toCanonicalDay } from '../utils';
 import { Edit2, Trash2, Plus, X, Download, Upload, Tag, Barcode, Image as ImageIcon, Search, Printer, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, FileSpreadsheet, Package, Sparkles, Check, AlertTriangle } from 'lucide-react';
 import { BentoGrid, StatTile } from '../components/Bento';
 import { HPPCalculatorModal } from '../components/HPPCalculatorModal';
@@ -14,6 +14,10 @@ import { useDaftarBertahap } from '../hooks/useDaftarBertahap';
 import { SortIcon } from '../components/SortIcon';
 
 import { InputNominal } from '../components/InputNominal';
+import {
+  cariProdukDobel, cariUnitUsahaDobel, denganBatasWaktu, kelompokDobel, kelompokProdukKembar, kunciNama,
+  pesanProdukDobel, rapikanNama, saringImporProduk,
+} from '../utils/cegahDobel';
 export const Products: React.FC = () => {
   // Peran dibaca dari AuthContext (custom claim), bukan dari salinan di
   // localStorage yang bisa diubah lewat DevTools dan belum tentu sudah
@@ -56,6 +60,26 @@ export const Products: React.FC = () => {
   };
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Satu penyimpanan pada satu waktu. Tombol Simpan yang tertekan dua
+  // kali sebelum layar sempat berubah dulu menghasilkan dua data kembar;
+  // ref dipakai karena state baru terbaca pada render berikutnya.
+  const [menyimpan, setMenyimpan] = useState(false);
+  const kunciSimpan = useRef(false);
+  // ID tetap per formulir baru. Simpan yang diulang — misalnya karena
+  // offline dan layar tampak belum berubah — menimpa dokumen yang SAMA,
+  // bukan mengantrekan dokumen baru yang kelak menjadi dobel.
+  const idSesiProduk = useRef('');
+  const idSesiUnit = useRef('');
+  // Yang disimpan di sesi ini. Saat internet "nyala tapi tidak jalan",
+  // baca ke server bisa lewat batas waktu dan daftar di layar belum
+  // memuat simpanan offline barusan — daftar ini menutup celah itu.
+  const produkSesiIni = useRef<Product[]>([]);
+  const unitSesiIni = useRef<Category[]>([]);
+  /** Pemberitahuan setelah simpan, mis. "tersimpan di perangkat" saat offline. */
+  const [pesanSimpan, setPesanSimpan] = useState<string | null>(null);
+  const [rapikanBuka, setRapikanBuka] = useState(false);
+  const [pertahankan, setPertahankan] = useState<Record<string, string>>({});
+  const [merapikan, setMerapikan] = useState<string | null>(null);
   const [categoryFormName, setCategoryFormName] = useState('');
   // '' berarti belum disetel — sistem memakai tebakan nama seperti dulu.
   const [categoryFormGroup, setCategoryFormGroup] = useState<CategoryReportGroup | ''>('');
@@ -72,7 +96,7 @@ export const Products: React.FC = () => {
 
   // --- PRODUCT ACTIONS ---
 
-  const handleSaveProduct = async () => {
+  const simpanProduk = async () => {
     // 1. Validasi Nama Produk
     if (!formData.name || !formData.name.trim()) {
       alert("Nama produk wajib diisi!");
@@ -145,30 +169,29 @@ export const Products: React.FC = () => {
       return;
     }
 
-    // Cegah duplikat saat mode tambah baru (bukan edit)
-    if (!editingId) {
-      const skuExists = products.some(
-        p => p.sku && p.sku.trim().toLowerCase() === formData.sku!.trim().toLowerCase()
-      );
-      if (skuExists) {
-        alert(`Produk dengan SKU "${formData.sku}" sudah ada!\nGunakan tombol Edit untuk mengubah produk yang sudah ada.`);
-        return;
-      }
-
-      const nameExists = products.some(
-        p => p.name && p.name.trim().toLowerCase() === formData.name!.trim().toLowerCase()
-      );
-      if (nameExists) {
-        const confirmAnyway = confirm(
-          `Produk dengan nama "${formData.name}" sudah ada.\n\nApakah Anda yakin ingin menambahkan produk baru dengan nama yang sama?`
-        );
-        if (!confirmAnyway) return;
-      }
+    // 8. Cegah produk dobel — SKU atau nama yang sama (huruf besar/kecil,
+    // spasi, dan tanda baca diabaikan). Berlaku untuk tambah DAN edit:
+    // mengganti nama produk menjadi nama produk lain juga membuat dobel.
+    //
+    // Dicek terhadap daftar TERBARU dari server, bukan daftar saat layar
+    // dibuka: perangkat lain bisa saja baru menambah produk yang sama.
+    // Bila server tak terjangkau, daftar di layar tetap dipakai.
+    // Saat offline, daftar dari perangkat dipakai — termasuk produk yang
+    // disimpan offline dan masih menunggu dikirim.
+    const daftarTerbaru = await denganBatasWaktu(StorageService.getProducts(), products);
+    if (!idSesiProduk.current) idSesiProduk.current = generateUUID();
+    const idProduk = editingId || idSesiProduk.current;
+    const dobel = cariProdukDobel(formData, [...daftarTerbaru, ...produkSesiIni.current], idProduk);
+    if (dobel) {
+      alert(pesanProdukDobel(dobel, formData));
+      return;
     }
 
     const payload = {
       ...formData,
-      id: editingId || undefined,
+      id: idProduk,
+      name: rapikanNama(formData.name),
+      sku: formData.sku.trim(),
       categoryName: selectedCat.name.trim(),
       categoryId: selectedCat.id,
       image: formData.image || '',
@@ -179,9 +202,21 @@ export const Products: React.FC = () => {
     } as Product;
 
     await StorageService.saveProduct(payload);
+    produkSesiIni.current = [...produkSesiIni.current.filter((p) => p.id !== payload.id), payload];
     setIsProductModalOpen(false);
     setEditingId(null);
     resetProductForm();
+    beriTahuSimpan(`Produk "${payload.name}"`);
+  };
+
+  /** Offline: data aman di antrean perangkat — jangan diinput ulang. */
+  const beriTahuSimpan = (apa: string) => {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) return;
+    setPesanSimpan(
+      `${apa} tersimpan di perangkat dan akan dikirim otomatis saat internet kembali. `
+      + 'Tidak perlu diinput ulang.',
+    );
+    setTimeout(() => setPesanSimpan(null), 10000);
   };
 
   const handleEditProduct = (p: Product) => {
@@ -201,6 +236,7 @@ export const Products: React.FC = () => {
   };
 
   const resetProductForm = () => {
+    idSesiProduk.current = generateUUID();
     setFormData({ name: '', sku: '', stock: 0, hpp: 0, price: 0, categoryId: '', categoryName: '', image: '', unit: 'Pcs' });
   };
 
@@ -235,14 +271,31 @@ export const Products: React.FC = () => {
     setFormData({ ...formData, [key]: parseInt(numericValue) || 0 });
   };
 
-  const handleSaveCategory = async () => {
-    const trimmed = categoryFormName.trim();
+  const simpanUnitUsaha = async () => {
+    const trimmed = rapikanNama(categoryFormName);
     if (!trimmed) {
       alert('Nama unit usaha tidak boleh kosong!');
       return;
     }
-    if (trimmed.toLowerCase() === 'umum') {
+    if (kunciNama(trimmed) === 'umum') {
       alert('Nama unit usaha "Umum" tidak diperbolehkan. Silakan gunakan nama unit usaha spesifik.');
+      return;
+    }
+
+    // Cegah unit usaha dobel: "Kafe & Resto", "kafe  &  resto", dan
+    // "Kafe-Resto" dianggap sama. Unit usaha kembar memecah laporan
+    // pendapatan menjadi dua baris. Dicek terhadap daftar terbaru dari
+    // server (lihat simpanProduk).
+    const daftarTerbaru = await denganBatasWaktu(StorageService.getCategories(), categories);
+    if (!idSesiUnit.current) idSesiUnit.current = generateUUID();
+    const idUnit = editingId || idSesiUnit.current;
+    const kembar = cariUnitUsahaDobel(trimmed, [...daftarTerbaru, ...unitSesiIni.current], idUnit);
+    if (kembar) {
+      setCategoryFeedback({
+        type: 'error',
+        message: `Unit usaha "${kembar.name}" sudah ada. Pakai unit usaha itu, atau beri nama yang berbeda.`,
+      });
+      setTimeout(() => setCategoryFeedback(null), 6000);
       return;
     }
 
@@ -250,23 +303,105 @@ export const Products: React.FC = () => {
     const oldCat = categories.find(c => c.id === editingId);
 
     await StorageService.saveCategory({
-      id: editingId || '',
+      id: idUnit,
       name: trimmed,
       ...(categoryFormGroup ? { reportGroup: categoryFormGroup } : {}),
       ...(categoryFormService ? { visitorService: categoryFormService } : {}),
-    });
+    }, { baru: !isEdit });
+    unitSesiIni.current = [...unitSesiIni.current.filter((c) => c.id !== idUnit), { id: idUnit, name: trimmed }];
+    if (!isEdit) idSesiUnit.current = '';
     
     setCategoryFormName('');
     setCategoryFormGroup('');
     setCategoryFormService('');
     setEditingId(null);
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
     setCategoryFeedback({
       type: 'success',
-      message: isEdit 
+      message: (isEdit
         ? `Unit Usaha "${oldCat?.name}" berhasil diubah menjadi "${trimmed}" & disinkronkan ke Berita Acara!`
-        : `Unit Usaha "${trimmed}" berhasil ditambahkan!`
+        : `Unit Usaha "${trimmed}" berhasil ditambahkan!`)
+        + (offline
+          ? ' Tersimpan di perangkat — dikirim otomatis saat internet kembali, tidak perlu diinput ulang.'
+          : ''),
     });
-    setTimeout(() => setCategoryFeedback(null), 4000);
+    setTimeout(() => setCategoryFeedback(null), offline ? 10000 : 4000);
+  };
+
+  const jagaSekali = (simpan: () => Promise<void>) => async () => {
+    if (kunciSimpan.current) return;
+    kunciSimpan.current = true;
+    setMenyimpan(true);
+    try {
+      await simpan();
+    } finally {
+      kunciSimpan.current = false;
+      setMenyimpan(false);
+    }
+  };
+  const handleSaveProduct = jagaSekali(simpanProduk);
+  const handleSaveCategory = jagaSekali(simpanUnitUsaha);
+
+  /** Data yang SUDAH terlanjur dobel, ditampilkan supaya admin merapikannya. */
+  // Tanpa useMemo: React Compiler sudah memoisasi, dan daftarnya kecil.
+  const unitUsahaKembar = kelompokDobel(categories, (c) => kunciNama(c.name));
+  const produkKembar = kelompokProdukKembar(products);
+  const bolehRapikanUnit = [UserRole.SUPERADMIN, UserRole.OWNER, UserRole.ADMIN].includes(penggunaAktif.role);
+  const bolehRapikanProduk = bolehRapikanUnit || penggunaAktif.role === UserRole.WAREHOUSE;
+  const kunciKelompok = (ids: string[]) => [...ids].sort().join('|');
+  const jumlahProdukDi = (unitId: string) => products.filter((p) => p.categoryId === unitId).length;
+
+  /**
+   * Satukan unit usaha kembar: produk dari unit lain dipindah ke unit
+   * yang dipertahankan, lalu unit lain dihapus. Urutannya penting —
+   * StorageService.deleteCategory menolak unit yang masih dipakai produk.
+   */
+  const satukanUnitUsaha = async (kelompok: Category[], idTetap: string) => {
+    const tetap = kelompok.find((c) => c.id === idTetap);
+    if (!tetap) return;
+    const lain = kelompok.filter((c) => c.id !== idTetap);
+    const pindah = products.filter((p) => lain.some((c) => c.id === p.categoryId));
+    if (!confirm(
+      `Satukan ke unit usaha "${tetap.name}"?\n\n`
+      + `${pindah.length} produk dipindahkan ke "${tetap.name}", lalu ${lain.length} unit usaha kembar dihapus:\n`
+      + lain.map((c) => `- ${c.name}`).join('\n'),
+    )) return;
+    setMerapikan(kunciKelompok(kelompok.map((c) => c.id)));
+    try {
+      if (pindah.length > 0) {
+        await StorageService.saveProductsBulk(pindah.map((p) => ({ ...p, categoryId: tetap.id, categoryName: tetap.name })));
+      }
+      for (const c of lain) await StorageService.deleteCategory(c.id);
+    } catch (error: any) {
+      alert('Gagal merapikan unit usaha: ' + (error?.message || error));
+    } finally {
+      setMerapikan(null);
+    }
+  };
+
+  /**
+   * Hapus salinan produk kembar, pertahankan satu. Stok TIDAK dijumlahkan:
+   * salinan dari simpan ulang saat offline membawa stok awal yang sama,
+   * dan penjualan hanya mengurangi salah satunya — admin yang memilih
+   * salinan dengan stok yang benar.
+   */
+  const hapusSalinanProduk = async (kelompok: Product[], idTetap: string) => {
+    const tetap = kelompok.find((p) => p.id === idTetap);
+    if (!tetap) return;
+    const lain = kelompok.filter((p) => p.id !== idTetap);
+    if (!confirm(
+      `Pertahankan "${tetap.name}" (SKU ${tetap.sku}, stok ${tetap.stock}) dan hapus ${lain.length} salinan lainnya?\n\n`
+      + lain.map((p) => `- ${p.name} · SKU ${p.sku} · stok ${p.stock}`).join('\n')
+      + '\n\nStok tidak dijumlahkan. Riwayat transaksi lama tetap utuh.',
+    )) return;
+    setMerapikan(kunciKelompok(kelompok.map((p) => p.id)));
+    try {
+      for (const p of lain) await StorageService.deleteProduct(p.id);
+    } catch (error: any) {
+      alert('Gagal menghapus salinan produk: ' + (error?.message || error));
+    } finally {
+      setMerapikan(null);
+    }
   };
 
   const handleDeleteCategory = async (id: string) => {
@@ -546,14 +681,28 @@ export const Products: React.FC = () => {
         });
       }
 
-      if (newProducts.length > 0) {
-        StorageService.saveProductsBulk(newProducts).then(() => {
-          alert(`Berhasil memproses ${newProducts.length} produk (Tambah/Update).`);
-          window.location.reload(); // Reload to refresh list
-        });
-      } else {
+      if (newProducts.length === 0) {
         alert('Tidak ada data yang dapat diproses.');
+        return;
       }
+
+      // Baris yang SKU/namanya sudah ada — di data maupun di baris
+      // sebelumnya dalam berkas yang sama — dilewati, bukan ditambahkan.
+      StorageService.getProducts()
+        .catch(() => products)
+        .then(async (terbaru) => {
+          const { diterima, dilewati } = saringImporProduk(newProducts, terbaru);
+          if (diterima.length > 0) await StorageService.saveProductsBulk(diterima);
+          const rincian = dilewati.slice(0, 10).map((d) => `- baris ${d.baris}: ${d.nama} (${d.alasan})`).join('\n');
+          alert(
+            `Berhasil memproses ${diterima.length} produk (Tambah/Update).`
+            + (dilewati.length
+              ? `\n\n${dilewati.length} baris DILEWATI karena dobel:\n${rincian}`
+                + (dilewati.length > 10 ? `\n… dan ${dilewati.length - 10} baris lainnya` : '')
+              : ''),
+          );
+          if (diterima.length > 0) window.location.reload(); // Reload to refresh list
+        });
     };
     reader.readAsText(file);
     e.target.value = ''; // Reset input
@@ -768,6 +917,130 @@ export const Products: React.FC = () => {
           )}
         </div>
       </div>
+
+      {pesanSimpan && (
+        <div role="status" className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-semibold text-sky-900">
+          {pesanSimpan}
+        </div>
+      )}
+
+      {(unitUsahaKembar.length > 0 || produkKembar.length > 0) && (
+        <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-3 md:p-4 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="flex-1 min-w-0">
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertTriangle size={15} className="shrink-0" /> Ditemukan data dobel
+            </p>
+            <p className="mt-0.5">
+              {[
+                unitUsahaKembar.length ? `${unitUsahaKembar.length} kelompok unit usaha` : '',
+                produkKembar.length ? `${produkKembar.length} kelompok produk` : '',
+              ].filter(Boolean).join(' dan ')} kembar — biasanya dari simpan ulang saat internet putus.
+              Rapikan supaya laporan dan stok tidak terpecah.
+            </p>
+          </div>
+          {(bolehRapikanProduk || bolehRapikanUnit) && (
+            <button
+              onClick={() => setRapikanBuka(true)}
+              className="shrink-0 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm"
+            >
+              Rapikan
+            </button>
+          )}
+        </div>
+      )}
+
+      {rapikanBuka && createPortal(
+        <div className="fixed inset-0 z-[99999] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 md:p-6">
+          <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+            <div className="px-4 md:px-6 py-3 md:py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-slate-800 text-base">Rapikan Data Dobel</h3>
+                <p className="text-[11px] text-slate-500">Pilih satu yang dipertahankan di setiap kelompok.</p>
+              </div>
+              <button onClick={() => setRapikanBuka(false)} aria-label="Tutup" className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 md:p-6 space-y-5">
+              {unitUsahaKembar.length === 0 && produkKembar.length === 0 && (
+                <p className="text-sm text-emerald-700 font-semibold text-center py-6">Semua sudah rapi — tidak ada data dobel lagi.</p>
+              )}
+
+              {unitUsahaKembar.length > 0 && (
+                <section className="space-y-2.5">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Unit Usaha</h4>
+                  {!bolehRapikanUnit && (
+                    <p className="text-[11px] text-slate-500">Hanya Admin / Owner yang dapat menyatukan unit usaha.</p>
+                  )}
+                  {unitUsahaKembar.map((kelompok) => {
+                    const kunci = kunciKelompok(kelompok.map((c) => c.id));
+                    const dipilih = pertahankan[kunci];
+                    return (
+                      <div key={kunci} className="rounded-xl border border-slate-200 p-3 space-y-2">
+                        {kelompok.map((c) => (
+                          <label key={c.id} className="flex items-center gap-2.5 text-sm cursor-pointer">
+                            <input type="radio" name={kunci} checked={dipilih === c.id} disabled={!bolehRapikanUnit}
+                              onChange={() => setPertahankan((x) => ({ ...x, [kunci]: c.id }))} className="accent-amber-600" />
+                            <span className="font-semibold text-slate-800">{c.name}</span>
+                            <span className="text-xs text-slate-500">· {jumlahProdukDi(c.id)} produk</span>
+                          </label>
+                        ))}
+                        <button
+                          disabled={!dipilih || !bolehRapikanUnit || merapikan === kunci}
+                          onClick={() => satukanUnitUsaha(kelompok, dipilih)}
+                          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold disabled:opacity-40"
+                        >
+                          {merapikan === kunci ? 'Merapikan…' : 'Satukan ke unit terpilih'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+
+              {produkKembar.length > 0 && (
+                <section className="space-y-2.5">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Produk</h4>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Stok tidak dijumlahkan: salinan dari simpan ulang membawa stok awal yang sama, dan penjualan hanya
+                    mengurangi salah satunya. Pilih salinan yang stoknya benar. Bila sebenarnya barang berbeda,
+                    tutup jendela ini dan bedakan nama/SKU-nya lewat tombol Edit.
+                  </p>
+                  {produkKembar.map((kelompok) => {
+                    const kunci = kunciKelompok(kelompok.map((p) => p.id));
+                    const dipilih = pertahankan[kunci];
+                    return (
+                      <div key={kunci} className="rounded-xl border border-slate-200 p-3 space-y-2">
+                        {kelompok.map((p) => (
+                          <label key={p.id} className="flex items-start gap-2.5 text-sm cursor-pointer">
+                            <input type="radio" name={kunci} checked={dipilih === p.id} disabled={!bolehRapikanProduk}
+                              onChange={() => setPertahankan((x) => ({ ...x, [kunci]: p.id }))} className="accent-amber-600 mt-1" />
+                            <span className="min-w-0">
+                              <span className="font-semibold text-slate-800">{p.name}</span>
+                              <span className="block text-xs text-slate-500">
+                                SKU {p.sku || '-'} · {p.categoryName || '-'} · stok <strong className="text-slate-700">{p.stock}</strong> · {formatIDR(p.price)}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                        <button
+                          disabled={!dipilih || !bolehRapikanProduk || merapikan === kunci}
+                          onClick={() => hapusSalinanProduk(kelompok, dipilih)}
+                          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold disabled:opacity-40"
+                        >
+                          {merapikan === kunci ? 'Merapikan…' : `Pertahankan terpilih, hapus ${kelompok.length - 1} salinan`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
 
       {/* Table Container */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -1000,7 +1273,7 @@ export const Products: React.FC = () => {
             </div>
             <div className="p-3 md:p-6 bg-slate-50 border-t border-slate-100 flex justify-end gap-3">
               <button onClick={() => setIsProductModalOpen(false)} className="px-5 py-2.5 text-slate-600 hover:bg-slate-200 rounded-lg font-medium">Batal</button>
-              <button onClick={handleSaveProduct} className="px-5 py-2.5 bg-primary text-white rounded-lg font-semibold hover:bg-primary-hover shadow-lg shadow-primary/20">Simpan Produk</button>
+              <button onClick={handleSaveProduct} disabled={menyimpan} className="px-5 py-2.5 bg-primary text-white rounded-lg font-semibold hover:bg-primary-hover shadow-lg shadow-primary/20 disabled:opacity-60 disabled:cursor-wait">{menyimpan ? 'Menyimpan…' : 'Simpan Produk'}</button>
             </div>
           </div>
         </div>,
@@ -1166,7 +1439,8 @@ export const Products: React.FC = () => {
               <div className="flex gap-2 mt-2.5">
                 <button 
                   onClick={handleSaveCategory} 
-                  className={`px-4 py-2.5 text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center gap-1.5 shrink-0 ${
+                  disabled={menyimpan}
+                  className={`px-4 py-2.5 text-white rounded-xl font-bold text-sm shadow-md transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-60 disabled:cursor-wait ${
                     editingId 
                       ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/20' 
                       : 'bg-primary hover:bg-primary-hover shadow-primary/20'

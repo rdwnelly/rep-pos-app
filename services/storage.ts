@@ -196,8 +196,16 @@ export const StorageService = {
       .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)
         || (a.name || '').localeCompare(b.name || ''));
   },
-  saveCategory: async (category: Category) => {
-    if (!category.id) {
+  /**
+   * `baru`: unit usaha yang belum ada di server. Layar Produk memberinya
+   * ID tetap lebih dulu (supaya simpan ulang saat offline tidak membuat
+   * dobel), jadi `id` saja tidak lagi menandakan "sudah ada". Unit baru
+   * tidak punya produk maupun nama lama, sehingga sinkronisasi nama ke
+   * produk dan Berita Acara dilewati — langkah itu membaca seluruh
+   * produk dan lambat saat offline.
+   */
+  saveCategory: async (category: Category, opsi: { baru?: boolean } = {}) => {
+    if (!category.id || opsi.baru) {
       await ApiService.saveCategory(category);
     } else {
       const existingCats = await ApiService.getCategories();

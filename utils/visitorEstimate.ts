@@ -39,7 +39,11 @@ export const PAX_FROM_QTY: VisitorServiceType[] = [
 export interface VisitorServiceAnalysis {
   serviceTypes: VisitorServiceType[];
   suggestedPax: number;
+  /** Bagian dari suggestedPax yang tiketnya bernama anak (lihat isChildTicketName). */
+  suggestedChild: number;
   revenue: number;
+  /** Bagian dari revenue yang berasal dari tiket anak. */
+  revenueChild: number;
   soldSummary: string;
 }
 
@@ -51,6 +55,8 @@ export const analyzeVisitorServices = (
   const services = new Set<VisitorServiceType>();
   const terjual: string[] = [];
   let suggestedPax = 0;
+  let suggestedChild = 0;
+  let revenueChild = 0;
   let revenue = 0;
 
   items.forEach(item => {
@@ -61,13 +67,21 @@ export const analyzeVisitorServices = (
     services.add(jenis);
     revenue += (Number(item.finalPrice) || 0) * qty;
     terjual.push(`${item.name} ×${qty}`);
-    if (PAX_FROM_QTY.includes(jenis)) suggestedPax += qty;
+    if (PAX_FROM_QTY.includes(jenis)) {
+      suggestedPax += qty;
+      if (isChildTicketName(item.name || '')) {
+        suggestedChild += qty;
+        revenueChild += (Number(item.finalPrice) || 0) * qty;
+      }
+    }
   });
 
   return {
     serviceTypes: [...services],
     suggestedPax,
+    suggestedChild,
     revenue,
+    revenueChild,
     soldSummary: terjual.join(', '),
   };
 };

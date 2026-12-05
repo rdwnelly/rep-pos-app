@@ -65,6 +65,9 @@ const keranjang = analyzeVisitorServices([
 ], kat);
 cek('3 tiket + 3 kostum + 2 tarif + 1 paket = 5 orang (bukan 9)', keranjang.suggestedPax, 5);
 cek('jenis terdeteksi', keranjang.serviceTypes, ['TIKET_MASUK', 'TARIF_MASUK']);
+cek('tiket anak dikenali dari namanya untuk kolom Anak',
+  analyzeVisitorServices([item('Tiket Masuk Dewasa', 'Taman Etnik', 2), item('Tiket Masuk Anak', 'Taman Etnik', 1)], kat)
+    .suggestedChild, 1);
 cek('keranjang kostum saja tidak memunculkan form pengunjung',
   analyzeVisitorServices([item('Sewa Kostum', 'Taman Etnik', 4)], kat).serviceTypes, []);
 cek('keranjang paket saja tidak memunculkan form pengunjung',
