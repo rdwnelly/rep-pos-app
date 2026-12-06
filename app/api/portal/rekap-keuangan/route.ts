@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/src/lib/firebase-admin';
-import { isPortalRequest } from '@/src/lib/portal-integration';
-import { REKAP_CONTRACT_VERSION, susunPengeluaran, susunRekapKeuangan, type KasLite, type TxLite } from '@/src/lib/rekap-keuangan';
+import { adminDb } from '@/lib/firebase-admin';
+import { isPortalRequest } from '@/lib/portal-integration';
+import { REKAP_CONTRACT_VERSION, susunPengeluaran, susunRekapKeuangan, type KasLite, type TxLite } from '@/lib/rekap-keuangan';
 import { resolveReportGroup } from '@/utils/categoryMapping';
 import { REPORT_GROUP_LABEL, type Category } from '@/types';
 
@@ -59,7 +59,7 @@ export async function GET(req: Request) {
 
   try {
     const db = adminDb();
-    // Batas atas ISO agar baris lama berformat ISO ikut terjaring (lihat dayRangeBounds di utils.ts)
+    // Batas atas ISO agar baris lama berformat ISO ikut terjaring (lihat dayRangeBounds di utils/index.ts)
     const [periodeSnap, bonSnap, sebagianSnap, kategoriSnap, kasSnap] = await Promise.all([
       db.collection('transactions').where('date', '>=', dari).where('date', '<=', `${sampai}T23:59:59.999Z`).select(...FIELD_TX).get(),
       db.collection('transactions').where('paymentMethod', 'in', ['BON', 'TEMPO']).select(...FIELD_TX).get(),

@@ -171,7 +171,7 @@ export const TravelAgentCommission: React.FC<TravelAgentCommissionProps> = ({ cu
   }, []);
 
   // Helper WIT Date string
-  // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+  // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils/index.ts.
   const getWITDateStr = (dateStr: string) => hariToko(dateStr);
 
   // Automated Commission Calculator for Form

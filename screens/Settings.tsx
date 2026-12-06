@@ -12,7 +12,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword } from "firebase/auth";
-import { auth, firebaseConfig } from '../src/lib/firebase';
+import { auth, firebaseConfig } from '../lib/firebase';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 
 // Menetapkan custom claim 'role' lewat Admin SDK di server, supaya

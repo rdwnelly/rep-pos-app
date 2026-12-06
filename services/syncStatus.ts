@@ -2,7 +2,7 @@
  * Status sinkronisasi tulisan Firestore.
  *
  * Firestore sudah punya antrean offline sendiri: tulisan disimpan ke
- * IndexedDB lebih dulu (persistence diaktifkan di src/lib/firebase.ts),
+ * IndexedDB lebih dulu (persistence diaktifkan di lib/firebase.ts),
  * lalu dikirim saat jaringan kembali. Yang TIDAK disediakannya adalah
  * dua hal yang dibutuhkan kasir:
  *
@@ -14,7 +14,7 @@
  */
 
 import { waitForPendingWrites } from 'firebase/firestore';
-import { db } from '../src/lib/firebase';
+import { db } from '../lib/firebase';
 
 export type SyncFailure = {
   label: string;

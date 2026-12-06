@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
-import { adminAuth, adminDb } from '@/src/lib/firebase-admin';
-import { isPortalRequest } from '@/src/lib/portal-integration';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { isPortalRequest } from '@/lib/portal-integration';
 
 export const runtime = 'nodejs';
 

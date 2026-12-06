@@ -1,9 +1,9 @@
 /**
- * Uji STANDAR_NOMINAL.md — penulisan Rupiah & angka.
+ * Uji docs/STANDAR_NOMINAL.md — penulisan Rupiah & angka.
  *
  * Cara menjalankan:  npm run test:nominal
  *
- * Bagian 1 menguji fungsi di utils.ts.
+ * Bagian 1 menguji fungsi di utils/index.ts.
  * Bagian 2 menyisir kode layar supaya tidak ada yang menulis nominal
  * dengan caranya sendiri (toFixed, toLocaleString, "Rp " + angka, "50k").
  */
@@ -89,7 +89,7 @@ const telusuri = (dir: string) => {
     else if (/\.(ts|tsx|js|jsx)$/.test(n)) berkas.push(p);
   }
 };
-for (const d of ['screens', 'components', 'app', 'utils', 'services', 'hooks', 'context', 'src']) {
+for (const d of ['screens', 'components', 'app', 'utils', 'services', 'hooks', 'context', 'lib']) {
   try { telusuri(join(akar, d)); } catch { /* folder tidak ada */ }
 }
 
@@ -118,8 +118,8 @@ cek('tidak ada "Rp" menempel angka ("Rp0", "Rp.")',
   langgar(/Rp[0-9]|Rp\.\s?[0-9$]/), []);
 cek('tidak ada singkatan "50k" / "1.5jt"',
   langgar(/[0-9]k<\/|[0-9]k['"`]|\}k['"`]|\}jt['"`]|\}rb['"`]/), []);
-cek('formatIDR / formatNumber hanya didefinisikan di utils.ts',
-  langgar(/(const|function)\s+(formatIDR|formatNumber)\b/), []);
+cek('formatIDR / formatNumber hanya didefinisikan di utils/index.ts',
+  langgar(/(const|function)\s+(formatIDR|formatNumber)\b/, (f) => f === 'utils/index.ts'), []);
 cek('kolom isian uang tidak lagi type="number"',
   langgar(/type="number"[^>]*value=\{[^}]*(harga|price|amount|total|cost|Sales|Revenue|Bonus|bayar)/i), []);
 

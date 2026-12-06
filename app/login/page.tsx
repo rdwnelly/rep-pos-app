@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword } from "firebase/auth";
-import { auth } from "../../src/lib/firebase";
+import { auth } from "../../lib/firebase";
 import { useAuth } from "../../context/AuthContext";
 
 export default function Login() {

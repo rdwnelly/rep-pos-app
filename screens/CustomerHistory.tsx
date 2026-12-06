@@ -111,7 +111,7 @@ export const CustomerHistory: React.FC<CustomerHistoryProps> = ({ currentUser })
     // Helper for WIT Date
     // Dulu `parseWaktuToko(dateStr)`: string kanonik berspasi menjadi Invalid Date
     // di Safari/iPhone, sehingga saringan tanggal rusak total di sana.
-    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils/index.ts.
     const getWITDateStr = (dateStr: string) => hariToko(dateStr);
 
     // Get selected customer

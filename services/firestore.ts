@@ -24,7 +24,7 @@ import {
   type QueryConstraint,
   waitForPendingWrites,
 } from "firebase/firestore";
-import { db } from "../src/lib/firebase";
+import { db } from "../lib/firebase";
 import { dayRangeBounds, dayWindow, waktuMs, tanpaGambarItem } from "../utils";
 import { gabungUnik, rujukanHilang } from "../utils/gabungData";
 import { queueWrite } from "./syncStatus";
@@ -200,7 +200,7 @@ const saveEntityBulk = async <T extends { id?: string }>(
  * Dua hal yang harus dipatuhi:
  *
  * 1. Field `date` wajib berformat kanonik "YYYY-MM-DD HH:mm:ss" (lihat
- *    toCanonicalDate di utils.ts). Firestore membandingkan string mentah,
+ *    toCanonicalDate di utils/index.ts). Firestore membandingkan string mentah,
  *    jadi data berformat campur membuat hasil query salah tanpa error.
  *    Jalankan scripts/normalize-dates.mjs sebelum mengandalkan ini.
  *
@@ -236,7 +236,7 @@ const saveEntityBulk = async <T extends { id?: string }>(
  *    firestore.rules lewat custom claim pada ID token.
  *
  * Yang tetap berlaku: field `date` wajib berformat kanonik
- * "YYYY-MM-DD HH:mm:ss" (lihat toCanonicalDate di utils.ts), karena
+ * "YYYY-MM-DD HH:mm:ss" (lihat toCanonicalDate di utils/index.ts), karena
  * Firestore membandingkan string mentah — data berformat campur
  * membuat hasil query salah tanpa memunculkan error sama sekali.
  */
@@ -673,7 +673,7 @@ export const FirestoreService = {
       type: transaction.type || TransactionType.SALE,
       createdAt: transaction.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      // Tanpa gambar produk — lihat tanpaGambarItem di utils.ts.
+      // Tanpa gambar produk — lihat tanpaGambarItem di utils/index.ts.
       items: Array.isArray(transaction.items) ? tanpaGambarItem(transaction).items as Transaction['items'] : [],
       paymentHistory:
         transaction.paymentHistory ??
@@ -1007,7 +1007,7 @@ export const FirestoreService = {
    * Dua kueri, digabung dan dibuang duplikatnya:
    *
    *   1. rentang tanggal ±1 hari — menutup pergeseran zona waktu pada
-   *      baris berstempel UTC (lihat dayWindow di utils.ts);
+   *      baris berstempel UTC (lihat dayWindow di utils/index.ts);
    *   2. beritaAcaraDate == tanggal — menjaring cerminan Berita Acara
    *      apa pun bentuk field `date`-nya.
    *

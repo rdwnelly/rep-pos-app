@@ -33,7 +33,7 @@ Tujuannya: setiap layar memakai ukuran dan pola yang **sama**, bukan merakit
 4. **Kolom isian 16px** di HP (otomatis), supaya iPhone tidak memperbesar halaman.
 5. **Teks penjelas hanya di laptop.** Di HP sembunyikan keterangan panjang (`hidden md:block`).
 6. **Tabel lebar diganti daftar** di HP: `<ul className="md:hidden daftar-baris">` + `<table className="hidden md:table">`.
-7. **Nominal** mengikuti [STANDAR_NOMINAL.md](../../STANDAR_NOMINAL.md).
+7. **Nominal** mengikuti [STANDAR_NOMINAL.md](../../docs/STANDAR_NOMINAL.md).
 
 ## Ukuran huruf
 

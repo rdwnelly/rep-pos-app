@@ -18,7 +18,7 @@
  * ber-WIB atau di server (UTC) — jenis bug yang tidak pernah terlihat
  * oleh orang yang menulisnya. Pakai parseWaktuToko, hariToko,
  * bagianWaktuToko, waktuToko, awalHariToko, tambahHari, dan
- * STORE_TIME_ZONE dari utils.ts.
+ * STORE_TIME_ZONE dari utils/index.ts.
  *
  * Memindai .js/.jsx juga: Berita Acara ditulis dalam .jsx, dan pemindaian
  * pertama yang hanya melihat .ts/.tsx melewatkannya.
@@ -27,7 +27,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const AKAR = process.cwd();
-const DIPINDAI = ['screens', 'components', 'hooks', 'utils', 'services', 'app', 'context', 'src', 'utils.ts'];
+const DIPINDAI = ['screens', 'components', 'hooks', 'utils', 'services', 'app', 'context', 'lib'];
 const EKSTENSI = /\.(ts|tsx|js|jsx|mjs)$/;
 
 const ATURAN: { nama: string; pola: RegExp; kecuali?: (baris: string) => boolean }[] = [
@@ -53,8 +53,8 @@ const ATURAN: { nama: string; pola: RegExp; kecuali?: (baris: string) => boolean
  * dengan toISOString(). Tidak ada zona yang terlibat — hanya kalender.
  */
 const DIKECUALIKAN: Record<string, string[]> = {
-  'utils.ts': ['hari UTC lewat toISOString()'],
-  'src/lib/portal-integration.ts': ['hari UTC lewat toISOString()'],
+  'utils/index.ts': ['hari UTC lewat toISOString()'],
+  'lib/portal-integration.ts': ['hari UTC lewat toISOString()'],
 };
 
 const kumpulkan = (jalur: string, hasil: string[] = []): string[] => {
@@ -93,7 +93,7 @@ console.log(`\nMemindai ${berkas.length} berkas untuk pemakaian jam perangkat\n`
 if (pelanggaran.length) {
   console.log(`  ✗ ${pelanggaran.length} tempat membaca atau menampilkan waktu bukan dalam WIT:`);
   pelanggaran.forEach((p) => console.log(`      ${p}`));
-  console.log('\n  Pakai fungsi waktu toko di utils.ts (parseWaktuToko, hariToko, ...).\n');
+  console.log('\n  Pakai fungsi waktu toko di utils/index.ts (parseWaktuToko, hariToko, ...).\n');
   process.exit(1);
 }
 console.log('  ✓ semua waktu dibaca, disusun, dan ditampilkan dalam WIT\n');

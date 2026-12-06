@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { subscribeToChanges } from '../services/storage';
 import { recordLoadFailure, recordLoadSuccess } from '../services/loadStatus';
-import { auth } from '../src/lib/firebase';
+import { auth } from '../lib/firebase';
 
 export function useData<T>(fetcher: () => Promise<T>, deps: any[] = [], relevantEntities?: string | string[]): T | undefined {
     const [data, setData] = useState<T | undefined>(undefined);

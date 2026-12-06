@@ -33,7 +33,7 @@ const cek = (nama: string, dapat: unknown, harap: unknown) => {
   });
   await env.clearFirestore();
 
-  const { db } = await import('../src/lib/firebase');
+  const { db } = await import('../lib/firebase');
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
   const { StorageService } = await import('../services/storage');
   const { simpanPrinterPerangkat, hapusPrinterPerangkat } = await import('../utils/printerPerangkat');

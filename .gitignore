@@ -62,6 +62,8 @@ Desktop.ini
 
 # Next.js
 .next
+# Dibuat ulang otomatis oleh `next dev` / `next build` (anjuran dokumen Next.js).
+next-env.d.ts
 
 # Local editor / backup files
 *.backup

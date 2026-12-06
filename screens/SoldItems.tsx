@@ -55,7 +55,7 @@ export const SoldItems: React.FC<SoldItemsProps> = ({ currentUser }) => {
     // Helper for Jakarta Date
     // Dulu memakai 'Asia/Jakarta' (WIB): transaksi pukul 00:00–01:59 WIT
     // masuk ke hari sebelumnya. Toko ini ber-WIT.
-    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils.ts.
+    // Hari kerja toko (WIT) di perangkat mana pun. Lihat hariToko() di utils/index.ts.
     const getJakartaDateStr = (dateStr: string) => hariToko(dateStr);
 
     // Filter Logic

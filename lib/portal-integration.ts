@@ -9,7 +9,7 @@
  * Kontrak lengkap: lihat docs/KONTRAK_INTEGRASI.md di repo portal-rep.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { dayRangeBounds, formatNumber, toCanonicalDay } from '../../utils';
+import { dayRangeBounds, formatNumber, toCanonicalDay } from '../utils';
 
 export const PORTAL_CONTRACT_VERSION = 1;
 

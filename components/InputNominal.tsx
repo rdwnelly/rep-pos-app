@@ -11,7 +11,7 @@ interface InputNominalProps extends Atribut {
 }
 
 /**
- * Kolom isian nominal sesuai STANDAR_NOMINAL.md: saat diketik langsung
+ * Kolom isian nominal sesuai docs/STANDAR_NOMINAL.md: saat diketik langsung
  * tampil "1.500.000" (titik pemisah ribuan), tetapi nilai yang dikirim
  * ke layar tetap digit murni "1500000" — jadi penyimpanan & perhitungan
  * tidak berubah.

@@ -105,7 +105,7 @@ Akun hanya dibuat oleh SUPERADMIN. Tidak ada pendaftaran mandiri dan tidak ada a
 
 | Standar | Ketentuan |
 |---|---|
-| Penulisan nominal | `Rp 1.500.000` — pemisah ribuan titik, tanpa sen; negatif `-Rp 50.000`. Rincian: [STANDAR_NOMINAL.md](STANDAR_NOMINAL.md) |
+| Penulisan nominal | `Rp 1.500.000` — pemisah ribuan titik, tanpa sen; negatif `-Rp 50.000`. Rincian: [docs/STANDAR_NOMINAL.md](docs/STANDAR_NOMINAL.md) |
 | Tanggal & waktu | Selalu mengikuti WIT, apa pun zona waktu perangkatnya |
 | Tampilan HP | Satu tombol utama per bagian, aksi lain di menu ⋯, tabel lebar diganti daftar ringkas |
 | Keamanan data | Akses dibatasi per peran di tingkat basis data · kata sandi dikelola Firebase Authentication · rahasia tidak pernah disimpan di kode |
@@ -113,10 +113,31 @@ Akun hanya dibuat oleh SUPERADMIN. Tidak ada pendaftaran mandiri dan tidak ada a
 
 ---
 
+## Struktur Folder
+
+| Folder | Isi |
+|---|---|
+| `app/` | Rute Next.js: halaman, tata letak, dan API portal |
+| `screens/` | Isi tiap layar (Kasir, Keuangan, Laporan, dst.) |
+| `components/` | Komponen tampilan bersama; `responsif/` untuk tata letak HP–laptop |
+| `hooks/` · `context/` | Logika React bersama dan status login |
+| `services/` | Akses data Firestore dan penyimpanan perangkat |
+| `lib/` | Sambungan Firebase (peramban & server) dan integrasi portal |
+| `utils/` | Fungsi murni: format Rupiah & waktu WIT (`index.ts`), struk, stok, dll. |
+| `styles/` | Gaya responsif bersama |
+| `public/` | Ikon, logo, gambar, dan *service worker* |
+| `tests/` | Pengujian otomatis (`npm test`) |
+| `scripts/` | Skrip pemeliharaan data, dijalankan manual oleh admin |
+| `docs/` | Dokumen pendukung |
+
+Berkas di akar: `types.ts` (tipe data bersama), `proxy.ts` (pemeriksa token login untuk API), `firestore.rules` (hak akses basis data), dan berkas konfigurasi.
+
+---
+
 ## Dokumen Terkait
 
-- [FITUR_APLIKASI.md](FITUR_APLIKASI.md) — katalog fitur lengkap per layar.
-- [STANDAR_NOMINAL.md](STANDAR_NOMINAL.md) — standar penulisan Rupiah.
+- [docs/FITUR_APLIKASI.md](docs/FITUR_APLIKASI.md) — katalog fitur lengkap per layar.
+- [docs/STANDAR_NOMINAL.md](docs/STANDAR_NOMINAL.md) — standar penulisan Rupiah.
 - [LICENSE](LICENSE) — ketentuan hak cipta.
 
 ---

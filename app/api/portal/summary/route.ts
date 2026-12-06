@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { adminDb } from '@/src/lib/firebase-admin';
+import { adminDb } from '@/lib/firebase-admin';
 import {
   formatTrend,
   isPortalRequest,
@@ -7,7 +7,7 @@ import {
   PORTAL_CONTRACT_VERSION,
   PORTAL_PERIODS,
   type PortalPeriod,
-} from '@/src/lib/portal-integration';
+} from '@/lib/portal-integration';
 
 // Admin SDK butuh runtime Node, bukan Edge.
 export const runtime = 'nodejs';

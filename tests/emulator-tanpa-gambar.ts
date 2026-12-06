@@ -37,7 +37,7 @@ const GAMBAR = 'data:image/jpeg;base64,' + 'A'.repeat(12_000);
   });
   await env.clearFirestore();
 
-  const { db } = await import('../src/lib/firebase');
+  const { db } = await import('../lib/firebase');
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
   const { FirestoreService } = await import('../services/firestore');
 

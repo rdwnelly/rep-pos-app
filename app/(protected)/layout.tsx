@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { useAuth } from "../../context/AuthContext";
-import { auth } from "../../src/lib/firebase";
+import { auth } from "../../lib/firebase";
 import { Layout } from "../../components/Layout";
 import { UserRole } from "../../types";
 import { Loading } from "../../components/Loading";

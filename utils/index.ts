@@ -1,7 +1,7 @@
-import { Product } from "./types";
+import { Product } from "../types";
 
 /* ==========================================================================
- * STANDAR PENULISAN NOMINAL & RUPIAH — lihat STANDAR_NOMINAL.md
+ * STANDAR PENULISAN NOMINAL & RUPIAH — lihat docs/STANDAR_NOMINAL.md
  *
  *   Rupiah      : "Rp 1.500.000"   (Rp + spasi, titik pemisah ribuan, tanpa ",00")
  *   Negatif     : "-Rp 50.000"     (minus di depan "Rp")

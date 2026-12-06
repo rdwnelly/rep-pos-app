@@ -34,7 +34,7 @@ Berita Acara, dan pesan WhatsApp yang dibuat aplikasi.
 
 ## Untuk pengembang
 
-Semua fungsi ada di [`utils.ts`](utils.ts). **Jangan** membuat format sendiri dengan
+Semua fungsi ada di [`utils/index.ts`](../utils/index.ts). **Jangan** membuat format sendiri dengan
 `toLocaleString`, `Intl.NumberFormat`, `toFixed`, atau `'Rp ' + angka`.
 
 | Kebutuhan | Fungsi | Contoh hasil |
@@ -44,9 +44,9 @@ Semua fungsi ada di [`utils.ts`](utils.ts). **Jangan** membuat format sendiri de
 | Angka desimal | `formatNumber(n, 1)` | `1.234,5` |
 | Persen | `formatPersen(n)` atau `` `${formatNumber(n, 1)}%` `` | `12,5%` |
 | Sumbu grafik | `formatIDRRingkas(n)` | `Rp 1,5 jt` |
-| Kolom isian uang | `<InputNominal value={…} onChange={digit => …} />` ([`components/InputNominal.tsx`](components/InputNominal.tsx)) | tampil `1.500.000`, nilai `"1500000"` |
+| Kolom isian uang | `<InputNominal value={…} onChange={digit => …} />` ([`components/InputNominal.tsx`](../components/InputNominal.tsx)) | tampil `1.500.000`, nilai `"1500000"` |
 | Membaca ketikan | `angkaNominal("Rp 1.500.000")` | `1500000` |
 
-Aturan ini dijaga oleh tes `npm run test:nominal` ([`tests/standar-nominal.ts`](tests/standar-nominal.ts)),
+Aturan ini dijaga oleh tes `npm run test:nominal` ([`tests/standar-nominal.ts`](../tests/standar-nominal.ts)),
 yang ikut berjalan di `npm test`. Tes itu gagal bila ada kode baru yang menulis nominal
 di luar fungsi-fungsi di atas.

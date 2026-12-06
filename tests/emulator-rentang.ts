@@ -20,7 +20,7 @@
 
 const PROJECT = 'uji-rentang-data';
 
-// Harus diatur SEBELUM modul aplikasi dimuat: src/lib/firebase.ts membaca
+// Harus diatur SEBELUM modul aplikasi dimuat: lib/firebase.ts membaca
 // konfigurasi dari sini saat pertama di-import.
 process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = PROJECT;
 process.env.NEXT_PUBLIC_FIREBASE_API_KEY = 'uji-bukan-kunci-asli';
@@ -61,7 +61,7 @@ const urut = (xs: { id: string }[]) => xs.map((x) => x.id).sort();
   });
   await env.clearFirestore();
 
-  const { db } = await import('../src/lib/firebase');
+  const { db } = await import('../lib/firebase');
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
   const { FirestoreService } = await import('../services/firestore');
 

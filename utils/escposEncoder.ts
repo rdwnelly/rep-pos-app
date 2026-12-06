@@ -102,7 +102,7 @@ export class EscPosEncoder {
 
 
 // Rupiah & angka di struk Bluetooth memakai fungsi yang SAMA dengan layar
-// dan struk browser (STANDAR_NOMINAL.md). Salinan lokal sebelumnya menulis
+// dan struk browser (docs/STANDAR_NOMINAL.md). Salinan lokal sebelumnya menulis
 // minus sebagai "Rp -5.000", sedangkan aplikasi menulis "-Rp 5.000".
 
 export const generateESCPOSReceipt = (tx: Transaction, settings: StoreSettings & { isTemporarySlip?: boolean }): Uint8Array => {

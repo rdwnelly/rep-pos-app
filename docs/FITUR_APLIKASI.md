@@ -18,7 +18,7 @@
 
 **KASIR RELY** adalah aplikasi Point of Sale (POS) buatan **RELY STUDIO**, diterapkan untuk Yaswar Cafe & Toko Souvenir, Yayasan Rumah Etnik Papua di Sorong. Satu aplikasi untuk mengelola penjualan, inventaris, keuangan, dan pelanggan.
 
-> Dokumen ini adalah katalog fitur per layar. Untuk hal teknis (arsitektur, cara menjalankan, deploy, batasan yang diketahui) lihat [README.md](./README.md), yang selalu jadi acuan utama.
+> Dokumen ini adalah katalog fitur per layar. Untuk hal teknis (arsitektur, cara menjalankan, deploy, batasan yang diketahui) lihat [README.md](../README.md), yang selalu jadi acuan utama.
 
 ### Teknologi yang Digunakan
 
@@ -1061,7 +1061,7 @@ Tersimpan otomatis, tanpa tombol Simpan, dan bisa diatur semua peran.
 
 ## 🚀 Deployment Options
 
-Langkah lengkapnya ada di [README.md](./README.md). Ringkasnya:
+Langkah lengkapnya ada di [README.md](../README.md). Ringkasnya:
 
 - **Lokal**: `npm run dev` (port 3001)
 - **Produksi**: `npm run build && npm run start` di host mana pun yang bisa menjalankan Node.js 20.9+
@@ -1075,8 +1075,8 @@ Langkah lengkapnya ada di [README.md](./README.md). Ringkasnya:
 
 Untuk informasi lebih detail, lihat dokumentasi berikut:
 
-- **[README.md](./README.md)**: arsitektur, cara menjalankan, deploy, skrip pemeliharaan, dan batasan yang diketahui
-- **[firestore.rules](./firestore.rules)**: aturan hak akses yang sebenarnya berlaku
+- **[README.md](../README.md)**: arsitektur, cara menjalankan, deploy, skrip pemeliharaan, dan batasan yang diketahui
+- **[firestore.rules](../firestore.rules)**: aturan hak akses yang sebenarnya berlaku
 
 > Dokumen deployment dan audit keamanan yang lama sudah dihapus karena mendokumentasikan arsitektur MySQL/Express/Docker yang tidak lagi dipakai.
 
