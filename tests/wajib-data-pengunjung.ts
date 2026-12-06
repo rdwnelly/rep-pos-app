@@ -95,12 +95,18 @@ cek('tiket gratis → dibagi per orang, tetap 0', bagiPendapatan(0, tk, [{ dewas
 
 console.log('\nKasir: formulir diminta SEBELUM transaksi disimpan\n');
 const pos = readFileSync('screens/POS.tsx', 'utf8');
-const awalCheckout = pos.indexOf('const handleCheckout = async');
-const gerbang = pos.indexOf('setVisitorGate({', awalCheckout);
-const simpanTx = pos.indexOf('StorageService.addTransaction(transaction)', awalCheckout);
+const awalCheckout = pos.indexOf('const prosesCheckout = async');
+const gerbang = pos.indexOf("mintaDataPengunjung('bayar')", awalCheckout);
+const simpanTx = pos.indexOf('StorageService.addTransaction(transaction', awalCheckout);
 const cekBon = pos.indexOf('const putusan = periksaBon(', awalCheckout);
-cek('handleCheckout meminta formulir sebelum addTransaction', gerbang > awalCheckout && gerbang < simpanTx, true);
+cek('handleCheckout meminta formulir sebelum addTransaction', awalCheckout > 0 && gerbang > awalCheckout && gerbang < simpanTx, true);
 cek('formulir diminta sebelum konfirmasi BON (tidak dobel)', gerbang < cekBon, true);
+const awalQr = pos.indexOf('const tampilkanQr = async');
+const qrTampil = pos.indexOf('setShowQrisModal(true)', awalQr);
+cek('QR/transfer: formulir diminta SEBELUM QR tampil (tamu belum membayar)',
+  awalQr > 0 && pos.indexOf("mintaDataPengunjung('qr')", awalQr) > awalQr && pos.indexOf("mintaDataPengunjung('qr')", awalQr) < qrTampil, true);
+cek('setelah formulir mode QR, yang dibuka QR — bukan langsung menyimpan',
+  /if \(lanjut === 'qr'\) \{[\s\S]{0,200}setShowQrisModal\(true\);\s*return;/.test(pos), true);
 cek('formulir kasir memakai mode wajibSebelumBayar', /<VisitorLogModal[^>]*?\n\s+wajibSebelumBayar\n/.test(pos), true);
 cek('setiap asal disimpan bersama nomor faktur', /logPengunjung\.map\(\(l\) => StorageService\.saveVisitorLog\(l\)\)/.test(pos), true);
 cek('isian dihapus saat keranjang direset',

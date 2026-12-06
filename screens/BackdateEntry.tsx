@@ -15,6 +15,8 @@ import {
 } from '../types';
 import { formatIDR, formatNumber, generateId, formatDate, toMySQLDate, parseWaktuToko, toCanonicalDate, hariToko, STORE_TIME_ZONE, bagianWaktuToko } from '../utils';
 import { periksaBon } from '../utils/batasBon';
+import { uraianMasalahStok } from '../utils/stokKeranjang';
+import { hitungTotalSusulan, periksaWaktuSusulan, qtyTersimpan } from '../utils/transaksiSusulan';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
 import { useBluetoothPrinter } from '../hooks/useBluetoothPrinter';
 import { generateESCPOSReceipt } from '../utils/escposEncoder';
@@ -154,20 +156,10 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
   }, [selectedCustomerId, customers]);
 
   // Calculations
-  const subtotal = useMemo(() => {
-    return cart.reduce((sum, item) => sum + ((Number(item.finalPrice) || 0) * (Number(item.qty) || 1)), 0);
-  }, [cart]);
-
-  const discountAmountValue = useMemo(() => {
-    if (discountType === 'PERCENTAGE') {
-      return Math.round((subtotal * Math.min(discount, 100)) / 100);
-    }
-    return Math.min(discount, subtotal);
-  }, [subtotal, discount, discountType]);
-
-  const totalAmount = useMemo(() => {
-    return Math.max(0, subtotal - discountAmountValue);
-  }, [subtotal, discountAmountValue]);
+  // Rumus di utils/transaksiSusulan.ts — sama persis dengan yang diuji
+  // terhadap aturan server (tests/emulator-susulan.ts).
+  const { subtotal, potongan: discountAmountValue, total: totalAmount } =
+    hitungTotalSusulan(cart, discount, discountType);
 
   // Filters
   const filteredProducts = useMemo(() => {
@@ -272,6 +264,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
     setManualReason('');
     setBackdateTime(toDatetimeLocal(new Date()));
     setErrorMsg('');
+    stokDisetujuiRef.current = null;
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -380,8 +373,89 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
     printViaBrowser(tx, printOptions);
   };
 
-  // Checkout Handler for Backdate Entry
+  /**
+   * Stok TERBARU di server sebelum transaksi susulan disimpan.
+   *
+   * Transaksi dan pengurangan stok ditulis dalam satu batch; server
+   * menolak SELURUHNYA bila ada barang yang sudah dihapus/digabung atau
+   * stoknya akan minus. Daftar produk di layar ini dimuat sekali dan bisa
+   * basi — dan penolakan yang datang setelah layar dilepas membuat
+   * transaksinya hilang diam-diam (lihat tests/rules-transaksi-hilang.mjs).
+   *
+   * Transaksi susulan mencatat penjualan yang SUDAH terjadi, jadi pilihan
+   * kasir di sini: tetap catat tanpa memotong stok barang bermasalah
+   * (dicatat di catatanStok untuk opname), atau kembali membetulkan
+   * keranjang. Persetujuan diingat per isi masalah, supaya tidak ditanya
+   * dua kali (sebelum QR dan saat konfirmasi).
+   */
+  const stokDisetujuiRef = useRef<string | null>(null);
+  const putuskanStok = async (): Promise<{ lanjut: boolean; lewatiStok: string[]; catatanStok?: string }> => {
+    const masalah = await StorageService.periksaKeranjangKeServer(
+      cart.map((i) => ({ ...i, qty: qtyTersimpan(i.qty) })),
+    );
+    if (!masalah?.length) return { lanjut: true, lewatiStok: [] };
+    const uraian = uraianMasalahStok(masalah);
+    const tanda = uraian.join('|');
+    if (stokDisetujuiRef.current !== tanda) {
+      const setuju = confirm(
+        'Menurut server, stok barang berikut tidak bisa dipotong:\n\n'
+        + uraian.map((u) => `- ${u}`).join('\n')
+        + '\n\nTanpa keputusan ini server akan MENOLAK seluruh transaksi susulan.\n\n'
+        + 'OK = tetap catat (stok barang di atas TIDAK dipotong; periksa saat cek stok).\n'
+        + 'Batal = kembali dan betulkan keranjang (daftar produk sudah dimuat ulang).',
+      );
+      if (!setuju) return { lanjut: false, lewatiStok: [] };
+      stokDisetujuiRef.current = tanda;
+    }
+    return {
+      lanjut: true,
+      lewatiStok: masalah.map((m) => m.id),
+      catatanStok: `Stok tidak dipotong (transaksi susulan): ${uraian.join('; ')}`,
+    };
+  };
+
+  // Satu proses simpan dalam satu waktu. isSubmitting (state) baru
+  // berlaku setelah render berikutnya — ketukan ganda yang cepat lolos
+  // dan mencatat transaksi susulan dua kali. Ref berlaku seketika.
+  const sedangSimpanRef = useRef(false);
+
+  /** Generate QRIS: tanggal & stok diputuskan SEBELUM QR tampil. */
+  const tampilkanQr = async () => {
+    if (sedangSimpanRef.current) return; // ketukan ganda: satu pemeriksaan saja
+    if (!selectedBankId) {
+      alert("Pilih rekening bank tujuan terlebih dahulu!");
+      return;
+    }
+    const galatWaktu = periksaWaktuSusulan(backdateTime);
+    if (galatWaktu) {
+      alert(galatWaktu);
+      return;
+    }
+    sedangSimpanRef.current = true;
+    setIsSubmitting(true);
+    try {
+      if (!(await putuskanStok()).lanjut) return;
+    } finally {
+      sedangSimpanRef.current = false;
+      setIsSubmitting(false);
+    }
+    setAmountPaid(totalAmount.toString());
+    setShowQrisModal(true);
+  };
   const handleCheckout = async () => {
+    if (sedangSimpanRef.current) return;
+    sedangSimpanRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await simpanSusulan();
+    } finally {
+      sedangSimpanRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  // Checkout Handler for Backdate Entry
+  const simpanSusulan = async () => {
     if (storeSettings?.useBluetoothPrinter && !bluetooth.isConnected) {
       try {
         await bluetooth.connect({ silentOnly: true });
@@ -400,8 +474,9 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
       return;
     }
 
-    if (!backdateTime) {
-      alert('Tanggal & Waktu Transaksi Susulan wajib dipilih!');
+    const galatWaktu = periksaWaktuSusulan(backdateTime);
+    if (galatWaktu) {
+      alert(galatWaktu);
       return;
     }
 
@@ -445,6 +520,9 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
       return;
     }
 
+    const keputusanStok = await putuskanStok();
+    if (!keputusanStok.lanjut) return;
+
     const isDebt = paid < totalAmount;
     const status = isDebt ? (paid > 0 ? PaymentStatus.PARTIAL : PaymentStatus.UNPAID) : PaymentStatus.PAID;
     const selectedBank = banks.find(b => b.id === selectedBankId);
@@ -469,7 +547,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
       price: Number(item.price) || 0,
       finalPrice: Number(item.finalPrice) || Number(item.price) || 0,
       hpp: Number(item.hpp) || 0,
-      qty: Number(item.qty) || 1,
+      qty: qtyTersimpan(item.qty),
     }));
 
     const transaction: Transaction = {
@@ -500,84 +578,117 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
       is_manual_entry: true,
       manual_entry_reason: manualReason.trim(),
       manual_entry_by: `${cashierName} (${cashierId})`,
+      catatanStok: keputusanStok.catatanStok,
       createdAt: new Date().toISOString(),
     };
 
-    setIsSubmitting(true);
+    // Tidak ada antrean tamu di layar ini, jadi jawaban server ditunggu
+    // lebih lama (10 detik): penolakan langsung terlihat di sini, bukan
+    // belakangan. Offline tetap langsung lanjut — salinannya dijaga
+    // jurnal transaksi dan peringatan merah bila nanti ditolak.
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    let savedTransaction: Transaction;
     try {
-      const savedTransaction = await StorageService.addTransaction(transaction);
-
-      // Print
-      const settings = await StorageService.getStoreSettings();
-      const txToPrint = savedTransaction ? { ...transaction, ...savedTransaction } : transaction;
-      if (savedTransaction && savedTransaction.invoiceNumber && !txToPrint.invoiceNumber) {
-        txToPrint.invoiceNumber = savedTransaction.invoiceNumber;
-      }
-
-      const printOptions: PrintInvoiceOptions = {
-        qrisCode: selectedBank?.qrisCode,
-        bankName: selectedBank?.bankName,
-      };
-
-      printReceipt(txToPrint, settings, printOptions);
-
-      // Commission for Travel Agent if selected
-      if (selectedTravelAgentId) {
-        const agent = travelAgents.find(a => a.id === selectedTravelAgentId);
-        if (agent) {
-          const invoiceNum = savedTransaction?.invoiceNumber || txToPrint.invoiceNumber || `TRV-SUSULAN-${Date.now().toString().slice(-6)}`;
-          const commMethod = agent.commissionMethod || CommissionMethod.PERCENTAGE;
-          const commRate = agent.commissionRate !== undefined && agent.commissionRate !== null ? Number(agent.commissionRate) : 10;
-
-          let totalComm = 0;
-          if (commMethod === CommissionMethod.PERCENTAGE) {
-            totalComm = Math.round((totalAmount * commRate) / 100);
-          } else if (commMethod === CommissionMethod.FLAT_PER_PAX) {
-            totalComm = Math.round(commRate * 1);
-          } else if (commMethod === CommissionMethod.FLAT_PER_GROUP) {
-            totalComm = Math.round(commRate);
-          }
-
-          const autoCommission: TravelBookingCommission = {
-            id: generateId(),
-            bookingCode: invoiceNum,
-            agentId: agent.id,
-            agentName: agent.name,
-            agentCategory: agent.category,
-            customerId: selectedCustomerId || '',
-            touristName: customerName || 'Wisatawan Susulan',
-            paxCount: 1,
-            tourPackage: `Penjualan Susulan (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
-            departureDate: hariToko(backdateParsed),
-            totalSales: totalAmount,
-            commissionMethod: commMethod,
-            commissionRate: commRate,
-            totalCommission: totalComm,
-            status: CommissionStatus.PENDING,
-            notes: `Otomatis dari Transaksi Susulan (${invoiceNum}) - Alasan: ${manualReason}`,
-            createdAt: new Date().toISOString()
-          };
-
-          await StorageService.saveTravelCommission(autoCommission);
-        }
-      }
-
-      playBeep();
-      setSuccessMsg('Transaksi Susulan berhasil disimpan & dicatat di audit trail!');
-      resetCartAndState();
-      setShowPaymentModal(false);
-      setShowSuccessModal(true);
-
-      setTimeout(() => {
-        setShowSuccessModal(false);
-        setSuccessMsg('');
-      }, 3500);
-
+      savedTransaction = await StorageService.addTransaction(transaction, {
+        lewatiStok: keputusanStok.lewatiStok,
+        tungguMs: 10000,
+      });
     } catch (error: any) {
       console.error('Backdate checkout error:', error);
-      alert('Gagal menyimpan transaksi susulan: ' + (error?.message || 'Silakan coba lagi.'));
-    } finally {
-      setIsSubmitting(false);
+      const ditolakAturan =
+        error?.code === 'permission-denied' || /permission|insufficient/i.test(String(error?.message ?? ''));
+      alert(ditolakAturan
+        ? 'Transaksi susulan DITOLAK server dan TIDAK tersimpan.\n\n'
+          + 'Penyebab paling sering: ada barang yang stoknya baru saja habis atau produknya baru '
+          + 'dihapus di perangkat lain. Muat ulang halaman, periksa keranjang, lalu simpan lagi.'
+        : 'Gagal menyimpan transaksi susulan: ' + (error?.message || 'Silakan coba lagi.'));
+      return;
+    }
+
+    // ── Transaksi SUDAH tersimpan ───────────────────────────────────
+    // Langkah sesudahnya (cetak, komisi agen) tidak boleh lagi berakhir
+    // dengan "Gagal menyimpan transaksi": kasir akan menginput ulang dan
+    // transaksinya menjadi DOBEL. Kegagalannya dilaporkan tersendiri.
+    const susulan: string[] = [];
+
+    // Profil toko sudah dimuat layar ini; membacanya ulang dari server
+    // bisa tertahan lama saat sinyal buruk.
+    const settings: StoreSettings = storeSettings
+      || await StorageService.getStoreSettings().catch(() => ({ name: 'Kasir REP' } as StoreSettings));
+    const txToPrint = { ...transaction, ...savedTransaction };
+    const printOptions: PrintInvoiceOptions = {
+      qrisCode: selectedBank?.qrisCode,
+      bankName: selectedBank?.bankName,
+    };
+    void printReceipt(txToPrint, settings, printOptions);
+
+    // Commission for Travel Agent if selected
+    if (selectedTravelAgentId) {
+      const agent = travelAgents.find(a => a.id === selectedTravelAgentId);
+      if (agent) {
+        const invoiceNum = savedTransaction.invoiceNumber || `TRV-SUSULAN-${Date.now().toString().slice(-6)}`;
+        const commMethod = agent.commissionMethod || CommissionMethod.PERCENTAGE;
+        const commRate = agent.commissionRate !== undefined && agent.commissionRate !== null ? Number(agent.commissionRate) : 10;
+
+        let totalComm = 0;
+        if (commMethod === CommissionMethod.PERCENTAGE) {
+          totalComm = Math.round((totalAmount * commRate) / 100);
+        } else if (commMethod === CommissionMethod.FLAT_PER_PAX) {
+          totalComm = Math.round(commRate * 1);
+        } else if (commMethod === CommissionMethod.FLAT_PER_GROUP) {
+          totalComm = Math.round(commRate);
+        }
+
+        const autoCommission: TravelBookingCommission = {
+          id: generateId(),
+          bookingCode: invoiceNum,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentCategory: agent.category,
+          customerId: selectedCustomerId || '',
+          touristName: customerName || 'Wisatawan Susulan',
+          paxCount: 1,
+          tourPackage: `Penjualan Susulan (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
+          departureDate: hariToko(backdateParsed),
+          totalSales: totalAmount,
+          commissionMethod: commMethod,
+          commissionRate: commRate,
+          totalCommission: totalComm,
+          status: CommissionStatus.PENDING,
+          notes: `Otomatis dari Transaksi Susulan (${invoiceNum}) - Alasan: ${manualReason}`,
+          createdAt: new Date().toISOString()
+        };
+
+        try {
+          await StorageService.saveTravelCommission(autoCommission);
+        } catch (e: any) {
+          console.error('Komisi agen susulan gagal:', e);
+          susulan.push(
+            `Komisi agen ${agent.name} (${formatIDR(totalComm)}) GAGAL dicatat: ${e?.message || 'ditolak server'}. `
+            + 'Catat manual lewat menu Komisi Agen.',
+          );
+        }
+      }
+    }
+
+    playBeep();
+    setSuccessMsg(offline
+      ? 'Transaksi Susulan tersimpan di perangkat dan akan dikirim otomatis saat internet kembali. Tidak perlu diinput ulang.'
+      : 'Transaksi Susulan berhasil disimpan & dicatat di audit trail!');
+    resetCartAndState();
+    setShowPaymentModal(false);
+    setShowSuccessModal(true);
+
+    setTimeout(() => {
+      setShowSuccessModal(false);
+      setSuccessMsg('');
+    }, 3500);
+
+    if (susulan.length) {
+      alert(
+        `Transaksi susulan ${savedTransaction.invoiceNumber || ''} SUDAH TERSIMPAN — jangan diinput ulang.\n\n`
+        + susulan.join('\n\n'),
+      );
     }
   };
 
@@ -958,6 +1069,11 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
                       alert('Mohon isi Alasan Transaksi Susulan terlebih dahulu.');
                       return;
                     }
+                    const galatWaktu = periksaWaktuSusulan(backdateTime);
+                    if (galatWaktu) {
+                      alert(galatWaktu);
+                      return;
+                    }
                     if (discountType === 'PERCENTAGE' && discount > 100) {
                       alert('Diskon tidak valid: Tidak boleh lebih dari 100%');
                       return;
@@ -1305,7 +1421,12 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
 
                 {(paymentMethod === PaymentMethod.TEMPO || paymentMethod === PaymentMethod.BON || (paymentMethod === PaymentMethod.CASH && parseFloat(amountPaid) < totalAmount)) && (
                   <div className="px-2.5 py-1.5 md:p-4 bg-orange-50 rounded-lg md:rounded-xl border border-orange-200 flex justify-between items-center gap-2 animate-fade-in">
-                    <span className="text-orange-700 font-bold uppercase tracking-wider text-[10px] md:text-sm">Sisa Hutang BON</span>
+                    {/* Tunai yang kurang BUKAN BON — simpannya ditolak "Pembayaran kurang!".
+                        Label "Sisa Hutang BON" di sini dulu membuat kasir mengira
+                        kekurangannya otomatis tercatat sebagai utang. */}
+                    <span className="text-orange-700 font-bold uppercase tracking-wider text-[10px] md:text-sm">
+                      {paymentMethod === PaymentMethod.CASH ? 'Uang Kurang' : 'Sisa Hutang BON'}
+                    </span>
                     <span className="text-sm md:text-2xl font-black text-orange-600 whitespace-nowrap">{formatIDR(totalAmount - (parseFloat(amountPaid) || 0))}</span>
                   </div>
                 )}
@@ -1318,12 +1439,7 @@ export const BackdateEntry: React.FC<BackdateEntryProps> = ({ currentUser }) => 
                   disabled={isSubmitting}
                   onClick={() => {
                     if (paymentMethod === PaymentMethod.TRANSFER) {
-                      if (!selectedBankId) {
-                        alert("Pilih rekening bank tujuan terlebih dahulu!");
-                        return;
-                      }
-                      setAmountPaid(totalAmount.toString());
-                      setShowQrisModal(true);
+                      void tampilkanQr();
                     } else {
                       handleCheckout();
                     }

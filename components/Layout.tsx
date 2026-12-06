@@ -4,6 +4,7 @@ import { UserRole } from '../types';
 import { navGroupsFor } from './navItems';
 import { BottomNav } from './BottomNav';
 import { LoadFailureBanner } from './LoadFailureBanner';
+import { TransaksiTertolakBanner } from './TransaksiTertolakBanner';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useSyncState } from '../hooks/useSyncState';
 import { clearSyncFailures } from '../services/syncStatus';
@@ -289,6 +290,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate
               saat tidak ada kegagalan benar-benar tidak ada elemen yang
               tersisa — wadah kosong akan menggeser konten POS, yang
               wadahnya sengaja tanpa padding. */}
+          <TransaksiTertolakBanner className={activePage === 'pos' ? 'mx-2.5 mt-2.5' : ''} />
           <LoadFailureBanner className={activePage === 'pos' ? 'mx-2.5 mt-2.5' : ''} />
           {children}
         </div>

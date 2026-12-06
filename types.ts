@@ -226,6 +226,12 @@ export interface Transaction {
   is_manual_entry?: boolean;       // Flag: transaksi susulan (backdate)
   manual_entry_reason?: string;    // Alasan wajib diisi saat input manual
   manual_entry_by?: string;        // UID/nama admin yang menginput
+  /**
+   * Diisi bila transaksi dicatat TANPA memotong stok sebagian barangnya
+   * (produknya sudah dihapus atau stok di server sudah habis), supaya
+   * selisih stok bisa ditelusuri saat opname. Lihat utils/stokKeranjang.ts.
+   */
+  catatanStok?: string;
 }
 
 export interface OpenBill {

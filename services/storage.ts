@@ -1,5 +1,7 @@
 import { Product, Transaction, User, CashFlow, Category, Division, Customer, Supplier, Purchase, StoreSettings, BankAccount, TravelAgent, TravelBookingCommission, OpenBill, VisitorLog, StockAdjustment } from "../types";
 import { ApiService } from "./api";
+import { periksaStokKeranjang, type MasalahStok } from "../utils/stokKeranjang";
+import { denganBatasWaktu } from "../utils/cegahDobel";
 import { terapkanPrinterPerangkat, tanpaKolomPerangkat, printerBawaanToko } from "../utils/printerPerangkat";
 
 // Simple Event Bus for Data Changes
@@ -436,8 +438,8 @@ export const StorageService = {
   getOutstandingPurchases: async (): Promise<Purchase[]> => {
     return await ApiService.getOutstandingPurchases();
   },
-  addTransaction: async (transaction: Transaction) => {
-    const result = await ApiService.addTransaction(transaction);
+  addTransaction: async (transaction: Transaction, opsi?: { lewatiStok?: string[]; tungguMs?: number }) => {
+    const result = await ApiService.addTransaction(transaction, opsi);
     notifyListeners('transactions');
     notifyListeners('products');
     notifyListeners('cashflow');
@@ -449,6 +451,40 @@ export const StorageService = {
     }
     return result;
   },
+  /** Stok terbaru di server untuk barang di keranjang (null = offline). */
+  bacaStokServer: (ids: string[]) => ApiService.bacaStokServer(ids),
+  /**
+   * Keranjang dibandingkan dengan stok TERBARU di server (lihat
+   * utils/stokKeranjang.ts). null = tidak bisa dicek (offline / server
+   * lambat) — transaksi tetap boleh jalan seperti biasa. Bila ada
+   * masalah, daftar produk di layar ikut dimuat ulang.
+   */
+  periksaKeranjangKeServer: async (
+    items: { id?: string; name?: string; qty?: number }[],
+    batasMs = 3000,
+  ): Promise<MasalahStok[] | null> => {
+    const stok = await denganBatasWaktu(
+      ApiService.bacaStokServer(items.map((i) => i.id || '')).catch(() => null),
+      null,
+      batasMs,
+    );
+    if (!stok) return null;
+    const masalah = periksaStokKeranjang(items, stok);
+    if (masalah.length > 0) notifyListeners('products');
+    return masalah;
+  },
+  /** Catat ulang transaksi yang ditolak server — lihat jurnalTransaksi.ts. */
+  catatUlangTransaksi: async (tx: Transaction) => {
+    const hasil = await ApiService.catatUlangTransaksi(tx);
+    notifyListeners('transactions');
+    notifyListeners('products');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('transactions_updated'));
+      window.dispatchEvent(new Event('products_updated'));
+    }
+    return hasil;
+  },
+  periksaJurnalSesiLalu: () => ApiService.periksaJurnalSesiLalu(),
   /**
    * Tambahan pesanan: menulis transaksi DAN mengurangi stok barang yang
    * baru ditambahkan, dalam satu batch. Lihat catatan panjang di

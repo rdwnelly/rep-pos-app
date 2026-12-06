@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Search, Trash2, User, Plus, Minus, ShoppingBag, Printer, CreditCard, Banknote, Clock, ScanLine, StickyNote, Image as ImageIcon, X, ChevronLeft, ClipboardList, CheckCircle, BadgePercent, Receipt } from 'lucide-react';
 import { useData } from '../hooks/useData';
 import { StorageService } from '../services/storage';
+import { pesanPerbaikiKeranjang, uraianMasalahStok, type MasalahStok } from '../utils/stokKeranjang';
 import { Product, CartItem, PaymentStatus, Transaction, PaymentMethod, User as UserType, Customer, StoreSettings, TransactionType, Category, TravelBookingCommission, CommissionMethod, CommissionStatus, OpenBill, VisitorLog } from '../types';
 import { formatIDR, formatNumber, generateId, formatDate, toCanonicalDate, toCanonicalDay } from '../utils';
 import { generatePrintInvoice, PrintInvoiceOptions } from '../utils/printHelpers';
@@ -119,7 +120,11 @@ export const POS: React.FC = () => {
   // ke Firestore bersama nomor faktur begitu transaksi berhasil.
   // Satu catatan per asal daerah: tamu dalam satu transaksi bisa dari
   // beberapa provinsi/negara (lihat VisitorLogModal).
-  const [visitorGate, setVisitorGate] = useState<{ prefill: VisitorPrefill; tanda: string; awal?: VisitorLog[] } | null>(null);
+  // `lanjut`: setelah formulir diisi, lanjut menyimpan ('bayar') atau
+  // menampilkan QR ('qr'). Untuk QR/transfer formulir diminta SEBELUM
+  // QR tampil — kalau sesudahnya, tamu sudah membayar padahal transaksi
+  // belum tersimpan, dan menutup formulir berarti transaksinya hilang.
+  const [visitorGate, setVisitorGate] = useState<{ prefill: VisitorPrefill; tanda: string; awal?: VisitorLog[]; lanjut: 'bayar' | 'qr' } | null>(null);
   const visitorDraftRef = useRef<{ logs: VisitorLog[]; tanda: string } | null>(null);
   // Cadangan: formulir setelah transaksi, hanya bila penyimpanan
   // otomatis di atas ditolak server — isiannya ikut dibawa.
@@ -579,7 +584,73 @@ export const POS: React.FC = () => {
     };
   }, [loadMoreRef.current, filteredProducts]);
 
+  /**
+   * Buka formulir Data Pengunjung bila keranjang berisi Tiket/Tarif Masuk
+   * yang belum didata. true = formulir dibuka, proses berhenti dulu.
+   */
+  const mintaDataPengunjung = (lanjut: 'bayar' | 'qr'): boolean => {
+    const infoTiket = analyzeVisitorServices(cart, categories);
+    if (infoTiket.serviceTypes.length === 0) return false;
+    const tanda = tandaTiketKeranjang(infoTiket);
+    if (visitorDraftRef.current?.tanda === tanda) return false;
+    setVisitorGate({
+      tanda,
+      lanjut,
+      awal: visitorDraftRef.current?.logs,
+      prefill: {
+        ticketRevenue: infoTiket.revenue,
+        suggestedPax: infoTiket.suggestedPax,
+        suggestedChild: infoTiket.suggestedChild,
+        ticketRevenueChild: infoTiket.revenueChild,
+        serviceTypes: infoTiket.serviceTypes,
+        soldSummary: infoTiket.soldSummary,
+        agentId: selectedTravelAgentId || undefined,
+        agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
+      },
+    });
+    return true;
+  };
+
+  /**
+   * Stok TERBARU di server untuk barang di keranjang. Daftar produk di
+   * layar ini dimuat sekali, jadi barang yang sudah dihapus/digabung atau
+   * stoknya habis di perangkat lain tetap terlihat — dan server menolak
+   * SELURUH transaksi bila keranjang memuatnya. null = tidak bisa dicek
+   * (offline / lambat); transaksi tetap jalan seperti biasa.
+   */
+  const cekStokServer = (): Promise<MasalahStok[] | null> =>
+    StorageService.periksaKeranjangKeServer(cart);
+
+  /** Generate QRIS: periksa keranjang & data pengunjung SEBELUM tamu membayar. */
+  const tampilkanQr = async () => {
+    if (!selectedBankId) {
+      alert("Pilih rekening bank tujuan terlebih dahulu!");
+      return;
+    }
+    const masalah = await cekStokServer();
+    if (masalah?.length) {
+      alert(pesanPerbaikiKeranjang(masalah));
+      return;
+    }
+    if (mintaDataPengunjung('qr')) return;
+    setAmountPaid(totalAmount.toString());
+    setShowQrisModal(true);
+  };
+
+  // Satu proses bayar dalam satu waktu: ketukan ganda pada "Bayar &
+  // Cetak" / "Konfirmasi Sukses" tidak boleh mencatat transaksi dua kali.
+  const sedangBayarRef = useRef(false);
   const handleCheckout = async () => {
+    if (sedangBayarRef.current) return;
+    sedangBayarRef.current = true;
+    try {
+      await prosesCheckout();
+    } finally {
+      sedangBayarRef.current = false;
+    }
+  };
+
+  const prosesCheckout = async () => {
     // PENTING: connect bluetooth SEGERA di awal handler (dalam user gesture context).
     // requestDevice() akan ditolak browser jika dipanggil setelah beberapa await,
     // karena gesture context sudah hilang.
@@ -642,33 +713,39 @@ export const POS: React.FC = () => {
       return;
     }
 
+    // ── Stok terbaru di server ──────────────────────────────────
+    // Sebelum formulir pengunjung, supaya kasir tidak mengisi formulir
+    // lalu ditolak. Untuk QR/transfer pemeriksaan pertama sudah terjadi
+    // sebelum QR tampil; yang tertangkap di sini hanya perubahan selama
+    // tamu memindai — uangnya SUDAH diterima, jadi transaksinya tetap
+    // dicatat tanpa memotong stok barang bermasalah.
+    const masalahStok = await cekStokServer();
+    let lewatiStok: string[] = [];
+    let catatanStok: string | undefined;
+    if (masalahStok?.length) {
+      const sudahDibayarQr = paymentMethod === PaymentMethod.TRANSFER || paymentMethod === PaymentMethod.QRIS;
+      if (!sudahDibayarQr) {
+        alert(pesanPerbaikiKeranjang(masalahStok));
+        return;
+      }
+      const uraian = uraianMasalahStok(masalahStok);
+      if (!confirm(
+        'Uang QR/transfer sudah diterima, tetapi menurut server:\n\n'
+        + uraian.map((u) => `- ${u}`).join('\n')
+        + '\n\nOK = tetap catat transaksi ini (stok barang di atas TIDAK dipotong; periksa saat cek stok).\n'
+        + 'Batal = kembali ke keranjang.',
+      )) return;
+      lewatiStok = masalahStok.map((m) => m.id);
+      catatanStok = `Stok tidak dipotong saat bayar: ${uraian.join('; ')}`;
+    }
+
     // ── Data Pengunjung wajib untuk Tiket Masuk / Tarif Masuk ───────
     // Diminta SETELAH validasi pembayaran (supaya kasir tidak mengisi
     // formulir lalu ditolak karena uang kurang) dan SEBELUM batas BON,
     // supaya konfirmasi BON tidak muncul dua kali. Isian hanya berlaku
     // untuk tiket yang sama; keranjang berubah → formulir diminta lagi
     // dengan isian sebelumnya sebagai awal.
-    const infoTiket = analyzeVisitorServices(cart, categories);
-    if (infoTiket.serviceTypes.length > 0) {
-      const tanda = tandaTiketKeranjang(infoTiket);
-      if (visitorDraftRef.current?.tanda !== tanda) {
-        setVisitorGate({
-          tanda,
-          awal: visitorDraftRef.current?.logs,
-          prefill: {
-            ticketRevenue: infoTiket.revenue,
-            suggestedPax: infoTiket.suggestedPax,
-            suggestedChild: infoTiket.suggestedChild,
-            ticketRevenueChild: infoTiket.revenueChild,
-            serviceTypes: infoTiket.serviceTypes,
-            soldSummary: infoTiket.soldSummary,
-            agentId: selectedTravelAgentId || undefined,
-            agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
-          },
-        });
-        return;
-      }
-    }
+    if (mintaDataPengunjung('bayar')) return;
 
     // ── Batas BON ─────────────────────────────────────────────────
     // Diperiksa SETELAH semua validasi lain dan SEBELUM dokumennya
@@ -719,143 +796,12 @@ export const POS: React.FC = () => {
       discountType: discount > 0 ? discountType : 'FIXED',
       discountAmount: discountAmountValue > 0 ? discountAmountValue : 0,
       tableNumber: tableNumber || undefined,
+      catatanStok,
     };
 
+    let savedTransaction: Transaction;
     try {
-      const savedTransaction = await StorageService.addTransaction(transaction);
-
-      // Print Logic
-      const settings = await StorageService.getStoreSettings();
-      // Use the saved transaction which contains the generated invoice number and ID
-      // If savedTransaction is the full object (which assume it is based on logic), use it.
-      // If it's just ID/invoiceNumber, merge it. 
-      // Based on PHP logic, it returns the full $data array.
-      // However, we need to be careful with type handling if the returned object is plain JSON vs typed object.
-      // But printReceipt mostly needs fields like id, invoiceNumber, items, totalAmount etc.
-
-      const txToPrint = savedTransaction ? { ...transaction, ...savedTransaction } : transaction;
-
-      // Ensure invoiceNumber is set if available in savedTransaction
-      if (savedTransaction && savedTransaction.invoiceNumber && !txToPrint.invoiceNumber) {
-        txToPrint.invoiceNumber = savedTransaction.invoiceNumber;
-      }
-
-      // Build print options with QRIS code from the selected bank
-      const printOptions: PrintInvoiceOptions = {
-        qrisCode: selectedBank?.qrisCode,
-        bankName: selectedBank?.bankName,
-      };
-
-      printReceipt(txToPrint, settings, printOptions);
-
-      // Otomatis buat entri Komisi Agen jika Mitra Agen dipilih saat transaksi POS
-      if (selectedTravelAgentId) {
-        const agent = travelAgents.find(a => a.id === selectedTravelAgentId);
-        if (agent) {
-          const invoiceNum = savedTransaction?.invoiceNumber || txToPrint.invoiceNumber || `TRV-POS-${Date.now().toString().slice(-6)}`;
-          const commMethod = agent.commissionMethod || CommissionMethod.PERCENTAGE;
-          const commRate = agent.commissionRate !== undefined && agent.commissionRate !== null ? Number(agent.commissionRate) : 10;
-
-          let totalComm = 0;
-          if (commMethod === CommissionMethod.PERCENTAGE) {
-            totalComm = Math.round((totalAmount * commRate) / 100);
-          } else if (commMethod === CommissionMethod.FLAT_PER_PAX) {
-            totalComm = Math.round(commRate * 1);
-          } else if (commMethod === CommissionMethod.FLAT_PER_GROUP) {
-            totalComm = Math.round(commRate);
-          }
-
-          const autoCommission: TravelBookingCommission = {
-            id: generateId(),
-            bookingCode: invoiceNum,
-            agentId: agent.id,
-            agentName: agent.name,
-            agentCategory: agent.category,
-            customerId: selectedCustomerId || '',
-            touristName: customerName || 'Wisatawan POS',
-            paxCount: 1,
-            tourPackage: `Penjualan Kasir POS (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
-            departureDate: toCanonicalDay(),
-            totalSales: totalAmount,
-            commissionMethod: commMethod,
-            commissionRate: commRate,
-            totalCommission: totalComm,
-            status: CommissionStatus.PENDING,
-            notes: `Otomatis dari Kasir POS (${invoiceNum}) - Skema: ${commMethod === CommissionMethod.PERCENTAGE ? `${commRate}%` : formatIDR(commRate)}`,
-            createdAt: new Date().toISOString()
-          };
-
-          await StorageService.saveTravelCommission(autoCommission);
-        }
-      }
-
-      // Delete Open Bill if this transaction was from an Open Bill
-      if (activeOpenBillId) {
-        await StorageService.deleteOpenBill(activeOpenBillId);
-      }
-
-      // Data pengunjung dikumpulkan dari keranjang SEBELUM direset.
-      const visitorInfo = analyzeVisitorServices(cart, categories);
-      const draftPengunjung = visitorDraftRef.current;
-
-      // Reset
-      resetCartAndState();
-      setShowPaymentModal(false);
-      searchInputRef.current?.focus();
-      setShowSuccessModal(true);
-
-      // Ada Tiket Masuk atau Tarif Masuk terjual -> simpan data tamu
-      // yang sudah diisi kasir sebelum pembayaran, kini dengan nomor
-      // fakturnya.
-      //
-      // Hanya dua layanan itu yang dihitung sebagai kunjungan. Keranjang
-      // berisi paket tour atau sewa kostum saja tidak memerlukan data
-      // ini: kostum adalah layanan tambahan bagi tamu yang sudah didata
-      // saat membeli tiketnya, dan paket tidak berarti jumlah orang.
-      if (visitorInfo.serviceTypes.length > 0) {
-        const prefillPengunjung: VisitorPrefill = {
-          transactionId: savedTransaction?.id || txToPrint.id,
-          invoiceNumber: savedTransaction?.invoiceNumber || txToPrint.invoiceNumber,
-          ticketRevenue: visitorInfo.revenue,
-          suggestedPax: visitorInfo.suggestedPax,
-          suggestedChild: visitorInfo.suggestedChild,
-          ticketRevenueChild: visitorInfo.revenueChild,
-          serviceTypes: visitorInfo.serviceTypes,
-          soldSummary: visitorInfo.soldSummary,
-          agentId: selectedTravelAgentId || undefined,
-          agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
-        };
-        if (draftPengunjung) {
-          const sekarang = toCanonicalDate();
-          // Pendapatan tiket sudah dibagi per asal di formulir (jumlahnya
-          // tepat sama dengan visitorInfo.revenue), jadi tidak ditimpa.
-          const logPengunjung: VisitorLog[] = draftPengunjung.logs.map((l) => ({
-            ...l,
-            date: sekarang,
-            createdAt: sekarang,
-            transactionId: prefillPengunjung.transactionId,
-            invoiceNumber: prefillPengunjung.invoiceNumber,
-          }));
-          // Tidak ditunggu: saat internet putus Firestore menahan tulisan
-          // ini dan mengirimnya nanti, kasir tidak boleh tertahan. Yang
-          // ditangkap hanya penolakan server — formulir dibuka lagi
-          // dengan isian yang sama supaya kasir tinggal menyimpan ulang.
-          Promise.all(logPengunjung.map((l) => StorageService.saveVisitorLog(l))).catch((err) => {
-            console.error('Data pengunjung gagal disimpan otomatis:', err);
-            setVisitorPrefill({ ...prefillPengunjung, awal: logPengunjung });
-          });
-        } else {
-          // Seharusnya tidak terjadi (handleCheckout meminta formulir
-          // lebih dulu); tetap jaga agar kunjungan tidak hilang.
-          setVisitorPrefill(prefillPengunjung);
-        }
-      }
-
-      // Auto close after 3 seconds
-      setTimeout(() => {
-        setShowSuccessModal(false);
-      }, 3000);
-
+      savedTransaction = await StorageService.addTransaction(transaction, { lewatiStok });
     } catch (error) {
       console.error(error);
       // "Silakan coba lagi" saja menyesatkan kalau yang menolak adalah
@@ -869,14 +815,168 @@ export const POS: React.FC = () => {
         /permission|insufficient/i.test(String(err?.message ?? ''));
       alert(
         ditolakAturan
-          ? 'Transaksi DITOLAK server.\n\n'
-            + 'Penyebab paling sering: stok barang sudah habis diambil '
-            + 'perangkat/kasir lain, sehingga penjualan ini akan membuat '
-            + 'stoknya minus.\n\n'
+          ? 'Transaksi DITOLAK server dan TIDAK tersimpan.\n\n'
+            + 'Penyebab paling sering: ada barang yang stoknya sudah habis '
+            + 'atau produknya sudah dihapus/digabung di perangkat lain.\n\n'
             + 'Muat ulang halaman untuk melihat stok terbaru, lalu '
-            + 'sesuaikan jumlahnya. Mengulang tanpa mengubah jumlah akan '
+            + 'sesuaikan keranjangnya. Mengulang tanpa mengubah keranjang akan '
             + 'ditolak lagi.'
-          : 'Gagal memproses transaksi. Silakan coba lagi.',
+          : 'Gagal memproses transaksi — transaksi TIDAK tersimpan. Silakan coba lagi.',
+      );
+      return;
+    }
+
+    // ── Transaksi SUDAH tersimpan ───────────────────────────────────
+    // Langkah sesudahnya (cetak, komisi agen, tutup Open Bill, data
+    // pengunjung) tidak boleh lagi berakhir dengan "Gagal memproses
+    // transaksi": kasir akan menginput ulang dan transaksinya DOBEL —
+    // dan dulu keranjang juga tidak direset, Open Bill tidak ditutup,
+    // dan data pengunjung tidak tersimpan. Kegagalannya kini dilaporkan
+    // tersendiri, setelah layar sukses.
+    const susulan: string[] = [];
+
+    // Profil toko sudah dimuat layar ini; membacanya ulang dari server
+    // bisa tertahan lama saat sinyal buruk, padahal tamu menunggu struk.
+    const settings: StoreSettings = storeSettings
+      || await StorageService.getStoreSettings().catch(() => ({ name: 'Kasir REP' } as StoreSettings));
+    const txToPrint: Transaction = { ...transaction, ...savedTransaction };
+
+    // Build print options with QRIS code from the selected bank
+    const printOptions: PrintInvoiceOptions = {
+      qrisCode: selectedBank?.qrisCode,
+      bankName: selectedBank?.bankName,
+    };
+
+    void printReceipt(txToPrint, settings, printOptions);
+
+    // Otomatis buat entri Komisi Agen jika Mitra Agen dipilih saat transaksi POS
+    if (selectedTravelAgentId) {
+      const agent = travelAgents.find(a => a.id === selectedTravelAgentId);
+      if (agent) {
+        const invoiceNum = savedTransaction.invoiceNumber || `TRV-POS-${Date.now().toString().slice(-6)}`;
+        const commMethod = agent.commissionMethod || CommissionMethod.PERCENTAGE;
+        const commRate = agent.commissionRate !== undefined && agent.commissionRate !== null ? Number(agent.commissionRate) : 10;
+
+        let totalComm = 0;
+        if (commMethod === CommissionMethod.PERCENTAGE) {
+          totalComm = Math.round((totalAmount * commRate) / 100);
+        } else if (commMethod === CommissionMethod.FLAT_PER_PAX) {
+          totalComm = Math.round(commRate * 1);
+        } else if (commMethod === CommissionMethod.FLAT_PER_GROUP) {
+          totalComm = Math.round(commRate);
+        }
+
+        const autoCommission: TravelBookingCommission = {
+          id: generateId(),
+          bookingCode: invoiceNum,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentCategory: agent.category,
+          customerId: selectedCustomerId || '',
+          touristName: customerName || 'Wisatawan POS',
+          paxCount: 1,
+          tourPackage: `Penjualan Kasir POS (${cart.slice(0, 2).map(i => i.name).join(', ')}${cart.length > 2 ? '...' : ''})`,
+          departureDate: toCanonicalDay(),
+          totalSales: totalAmount,
+          commissionMethod: commMethod,
+          commissionRate: commRate,
+          totalCommission: totalComm,
+          status: CommissionStatus.PENDING,
+          notes: `Otomatis dari Kasir POS (${invoiceNum}) - Skema: ${commMethod === CommissionMethod.PERCENTAGE ? `${commRate}%` : formatIDR(commRate)}`,
+          createdAt: new Date().toISOString()
+        };
+
+        try {
+          await StorageService.saveTravelCommission(autoCommission);
+        } catch (e: any) {
+          console.error('Komisi agen gagal:', e);
+          susulan.push(
+            `Komisi agen ${agent.name} (${formatIDR(totalComm)}) GAGAL dicatat: ${e?.message || 'ditolak server'}. `
+            + 'Catat manual lewat menu Komisi Agen.',
+          );
+        }
+      }
+    }
+
+    // Delete Open Bill if this transaction was from an Open Bill
+    if (activeOpenBillId) {
+      try {
+        await StorageService.deleteOpenBill(activeOpenBillId);
+      } catch (e: any) {
+        console.error('Open Bill gagal ditutup:', e);
+        susulan.push(
+          `Open Bill${tableNumber ? ` meja ${tableNumber}` : ''} gagal ditutup dan masih ada di daftar Open Bill. `
+          + 'HAPUS manual dari daftar itu — JANGAN dibayar lagi, pembayarannya sudah tercatat.',
+        );
+      }
+    }
+
+    // Data pengunjung dikumpulkan dari keranjang SEBELUM direset.
+    const visitorInfo = analyzeVisitorServices(cart, categories);
+    const draftPengunjung = visitorDraftRef.current;
+
+    // Reset
+    resetCartAndState();
+    setShowPaymentModal(false);
+    searchInputRef.current?.focus();
+    setShowSuccessModal(true);
+
+    // Ada Tiket Masuk atau Tarif Masuk terjual -> simpan data tamu
+    // yang sudah diisi kasir sebelum pembayaran, kini dengan nomor
+    // fakturnya.
+    //
+    // Hanya dua layanan itu yang dihitung sebagai kunjungan. Keranjang
+    // berisi paket tour atau sewa kostum saja tidak memerlukan data
+    // ini: kostum adalah layanan tambahan bagi tamu yang sudah didata
+    // saat membeli tiketnya, dan paket tidak berarti jumlah orang.
+    if (visitorInfo.serviceTypes.length > 0) {
+      const prefillPengunjung: VisitorPrefill = {
+        transactionId: savedTransaction.id,
+        invoiceNumber: savedTransaction.invoiceNumber,
+        ticketRevenue: visitorInfo.revenue,
+        suggestedPax: visitorInfo.suggestedPax,
+        suggestedChild: visitorInfo.suggestedChild,
+        ticketRevenueChild: visitorInfo.revenueChild,
+        serviceTypes: visitorInfo.serviceTypes,
+        soldSummary: visitorInfo.soldSummary,
+        agentId: selectedTravelAgentId || undefined,
+        agentName: travelAgents.find(a => a.id === selectedTravelAgentId)?.name,
+      };
+      if (draftPengunjung) {
+        const sekarang = toCanonicalDate();
+        // Pendapatan tiket sudah dibagi per asal di formulir (jumlahnya
+        // tepat sama dengan visitorInfo.revenue), jadi tidak ditimpa.
+        const logPengunjung: VisitorLog[] = draftPengunjung.logs.map((l) => ({
+          ...l,
+          date: sekarang,
+          createdAt: sekarang,
+          transactionId: prefillPengunjung.transactionId,
+          invoiceNumber: prefillPengunjung.invoiceNumber,
+        }));
+        // Tidak ditunggu: saat internet putus Firestore menahan tulisan
+        // ini dan mengirimnya nanti, kasir tidak boleh tertahan. Yang
+        // ditangkap hanya penolakan server — formulir dibuka lagi
+        // dengan isian yang sama supaya kasir tinggal menyimpan ulang.
+        Promise.all(logPengunjung.map((l) => StorageService.saveVisitorLog(l))).catch((err) => {
+          console.error('Data pengunjung gagal disimpan otomatis:', err);
+          setVisitorPrefill({ ...prefillPengunjung, awal: logPengunjung });
+        });
+      } else {
+        // Seharusnya tidak terjadi (handleCheckout meminta formulir
+        // lebih dulu); tetap jaga agar kunjungan tidak hilang.
+        setVisitorPrefill(prefillPengunjung);
+      }
+    }
+
+    // Auto close after 3 seconds
+    setTimeout(() => {
+      setShowSuccessModal(false);
+    }, 3000);
+
+    if (susulan.length) {
+      alert(
+        `Transaksi ${savedTransaction.invoiceNumber || ''} SUDAH TERSIMPAN — jangan diinput ulang.\n\n`
+        + susulan.join('\n\n'),
       );
     }
   };
@@ -1674,12 +1774,7 @@ export const POS: React.FC = () => {
                   <button
                     onClick={() => {
                       if (paymentMethod === PaymentMethod.TRANSFER) {
-                        if (!selectedBankId) {
-                          alert("Pilih rekening bank tujuan terlebih dahulu!");
-                          return;
-                        }
-                        setAmountPaid(totalAmount.toString());
-                        setShowQrisModal(true);
+                        void tampilkanQr();
                       } else {
                         handleCheckout();
                       }
@@ -2032,7 +2127,14 @@ export const POS: React.FC = () => {
         onLanjutBayar={(logs) => {
           if (!visitorGate) return;
           visitorDraftRef.current = { logs, tanda: visitorGate.tanda };
+          const lanjut = visitorGate.lanjut;
           setVisitorGate(null);
+          if (lanjut === 'qr') {
+            // Data tamu sudah lengkap — baru sekarang QR ditampilkan.
+            setAmountPaid(totalAmount.toString());
+            setShowQrisModal(true);
+            return;
+          }
           // Masih dalam klik kasir, jadi printer Bluetooth tetap boleh
           // disambungkan oleh handleCheckout.
           void handleCheckout();

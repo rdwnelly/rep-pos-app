@@ -4,7 +4,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   query,
   runTransaction,
   setDoc,
@@ -20,11 +22,14 @@ import {
   FieldValue,
   Unsubscribe,
   type QueryConstraint,
+  waitForPendingWrites,
 } from "firebase/firestore";
 import { db } from "../src/lib/firebase";
 import { dayRangeBounds, dayWindow, waktuMs, tanpaGambarItem } from "../utils";
 import { gabungUnik, rujukanHilang } from "../utils/gabungData";
 import { queueWrite } from "./syncStatus";
+import { jurnalTransaksi, pesanPenolakan } from "./jurnalTransaksi";
+import { periksaStokKeranjang, uraianMasalahStok, type StokServer } from "../utils/stokKeranjang";
 import {
   BankAccount,
   CashFlow,
@@ -643,7 +648,22 @@ export const FirestoreService = {
    * & Utang, Riwayat Pelanggan, Barang Terjual, Riwayat Transfer/Retur.
    */
   getTransactions: async (): Promise<Transaction[]> => queryTransactions(),
-  addTransaction: async (transaction: Transaction) => {
+  /**
+   * @param opsi.lewatiStok  ID produk yang stoknya TIDAK dipotong (sudah
+   *   dihapus atau stok di server habis) — tanpa ini server menolak
+   *   seluruh transaksi. Lihat utils/stokKeranjang.ts.
+   * @param opsi.tungguMs  Lama menunggu jawaban server sebelum kasir
+   *   dilepas (default 2,5 detik).
+   * @param opsi.lepasJurnalBilaLangsungDitolak  Penolakan yang datang
+   *   selama ditunggu langsung tampil ke kasir (keranjang masih utuh),
+   *   jadi salinan jurnalnya tidak perlu disimpan. Catat ulang dari
+   *   jurnal mematikannya supaya entri tetap ada bila ditolak lagi.
+   */
+  addTransaction: async (
+    transaction: Transaction,
+    opsi: { lewatiStok?: string[]; tungguMs?: number; lepasJurnalBilaLangsungDitolak?: boolean } = {},
+  ) => {
+    const lewati = new Set(opsi.lewatiStok ?? []);
     const txRef = transaction.id
       ? doc(collectionRef("transactions"), transaction.id)
       : doc(collectionRef("transactions"));
@@ -675,7 +695,7 @@ export const FirestoreService = {
     
     if (Array.isArray(txData.items)) {
       txData.items.forEach((item) => {
-        if (item && item.id) {
+        if (item && item.id && !lewati.has(item.id)) {
           const productRef = doc(collectionRef("products"), item.id);
           const quantity = Number(item.qty) || 0;
           if (quantity !== 0) {
@@ -686,14 +706,102 @@ export const FirestoreService = {
       });
     }
 
+    // Salinan di perangkat SEBELUM dikirim: bila server menolak setelah
+    // kasir dilepas, transaksinya tidak lenyap — lihat jurnalTransaksi.ts.
+    jurnalTransaksi.catat(cleanUndefined(txData) as Transaction);
+    const commit = batch.commit();
+    commit.then(
+      () => jurnalTransaksi.terkirim(txData.id),
+      (error) => jurnalTransaksi.ditolak(txData.id, pesanPenolakan(error)),
+    );
+
     // Jangan menunggu ack server: offline, commit() tidak pernah resolve
     // dan kasir menggantung tanpa struk. Tulisannya sudah aman di
     // IndexedDB dan akan terkirim sendiri saat jaringan kembali.
-    await queueWrite(
-      batch.commit(),
-      `Transaksi ${txData.invoiceNumber || txData.id}`
-    );
+    try {
+      await queueWrite(
+        commit,
+        `Transaksi ${txData.invoiceNumber || txData.id}`,
+        opsi.tungguMs,
+      );
+    } catch (error) {
+      if (opsi.lepasJurnalBilaLangsungDitolak !== false) jurnalTransaksi.buang(txData.id);
+      throw error;
+    }
     return txData;
+  },
+
+  /**
+   * Stok TERBARU dari server untuk produk di keranjang; `null` per produk
+   * = sudah tidak ada. Mengembalikan null bila offline (tidak bisa dicek).
+   * Hanya membaca dokumen barang di keranjang, bukan seluruh koleksi.
+   */
+  bacaStokServer: async (ids: string[]): Promise<StokServer | null> => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+    const unik = [...new Set(ids.filter(Boolean))];
+    const hasil: StokServer = new Map(unik.map((id) => [id, null]));
+    for (let i = 0; i < unik.length; i += 30) {
+      const snap = await getDocsFromServer(
+        query(collectionRef("products"), where(documentId(), "in", unik.slice(i, i + 30))),
+      );
+      snap.docs.forEach((d) => hasil.set(d.id, Number(d.data().stock) || 0));
+    }
+    return hasil;
+  },
+
+  /**
+   * Mencatat ulang transaksi dari jurnal yang DITOLAK server.
+   *
+   * Aman diulang: bila transaksinya ternyata sudah ada di server, tidak
+   * ditulis lagi (stok tidak terpotong dua kali). Barang yang produknya
+   * sudah dihapus atau stoknya habis TIDAK dipotong stoknya — uangnya
+   * sudah diterima, jadi transaksinya yang harus tercatat; selisih stok
+   * dicatat di catatanStok untuk opname.
+   */
+  catatUlangTransaksi: async (
+    tx: Transaction,
+  ): Promise<{ sudahAda: boolean; stokDilewati: string[] }> => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      throw new Error("Perangkat sedang offline. Sambungkan internet lalu coba lagi.");
+    }
+    const ref = doc(collectionRef("transactions"), tx.id);
+    if ((await getDocFromServer(ref)).exists()) {
+      jurnalTransaksi.terkirim(tx.id);
+      return { sudahAda: true, stokDilewati: [] };
+    }
+
+    const ids = (tx.items || []).map((it) => it?.id).filter(Boolean) as string[];
+    const stok = (await FirestoreService.bacaStokServer(ids)) ?? new Map();
+    const masalah = tx.type === TransactionType.RETURN ? [] : periksaStokKeranjang(tx.items || [], stok);
+    const stokDilewati = uraianMasalahStok(masalah);
+    const catatanStok = stokDilewati.length
+      ? `Stok tidak dipotong (dicatat ulang ${new Date().toISOString()}): ${stokDilewati.join("; ")}`
+      : tx.catatanStok;
+
+    await FirestoreService.addTransaction(
+      { ...tx, catatanStok },
+      { lewatiStok: masalah.map((m) => m.id), tungguMs: 15000, lepasJurnalBilaLangsungDitolak: false },
+    );
+    return { sudahAda: false, stokDilewati };
+  },
+
+  /**
+   * Transaksi yang masih "menunggu" di jurnal dari sesi sebelumnya:
+   * tunggu antrean offline terkirim, lalu cek ke server. Yang tidak ada
+   * di server berarti ditolak saat dikirim — ditandai agar tampil.
+   */
+  periksaJurnalSesiLalu: async (): Promise<void> => {
+    if (jurnalTransaksi.sisaSesiLalu().length === 0) return;
+    await waitForPendingWrites(db);
+    for (const e of jurnalTransaksi.sisaSesiLalu()) {
+      try {
+        const snap = await getDocFromServer(doc(collectionRef("transactions"), e.id));
+        if (snap.exists()) jurnalTransaksi.terkirim(e.id);
+        else jurnalTransaksi.ditolak(e.id, "Tidak sampai ke server — ditolak saat dikirim setelah internet kembali.");
+      } catch {
+        // Offline lagi: dicek pada pembukaan berikutnya.
+      }
+    }
   },
   // Array `items` diganti utuh pada set+merge, jadi pelunasan dan retur
   // atas transaksi lama sekaligus membuang gambar yang dulu ikut tersalin.
