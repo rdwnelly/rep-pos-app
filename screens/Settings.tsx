@@ -838,7 +838,7 @@ export const Settings: React.FC = () => {
 
                                 <div className="mt-4 p-4 border border-blue-100 bg-blue-50/50 rounded-lg">
                                     <h5 className="font-semibold text-slate-800 mb-2 flex items-center gap-2"><Bluetooth size={16} className="text-blue-600" /> Bluetooth Printer (Auto-Connect Universal)</h5>
-                                    <p className="text-xs text-slate-600 mb-3">Mendukung semua merk printer thermal Bluetooth (RPP02N, Panda, Iware, MPT-II, POS-58, EPPOS, Epson, Goojprt, dll). Pairing hanya perlu dilakukan sekali.</p>
+                                    <p className="text-xs text-slate-600 mb-3">Mendukung semua merk printer thermal Bluetooth (RPP02N, Panda, Iware, MPT-II, POS-58, EPPOS, Epson, Goojprt, dll). Pairing hanya perlu dilakukan sekali. Di iPhone/iPad: buka aplikasi ini lewat peramban Bluefy, dan printer harus mendukung Bluetooth Low Energy (BLE).</p>
                                     
                                     <div className="flex flex-col gap-4">
                                         <div className="flex flex-wrap gap-4 items-center">
@@ -915,8 +915,15 @@ export const Settings: React.FC = () => {
                                                     )}
                                                 </div>
 
+                                                {/* Peramban tanpa Bluetooth (mis. Safari/Chrome di iPhone): jelaskan sejak awal */}
+                                                {bluetooth.pesanTakDidukung && (
+                                                    <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg px-3 py-2 mt-1">
+                                                        <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+                                                        <span>{bluetooth.pesanTakDidukung}</span>
+                                                    </div>
+                                                )}
                                                 {/* Notifikasi error — hanya muncul saat BT mati atau gagal */}
-                                                {(bluetooth.status === 'bt_off' || bluetooth.status === 'error') && bluetooth.errorMessage && (
+                                                {!bluetooth.pesanTakDidukung && (bluetooth.status === 'bt_off' || bluetooth.status === 'error') && bluetooth.errorMessage && (
                                                     <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg px-3 py-2 mt-1">
                                                         <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
                                                         <span>{bluetooth.errorMessage}</span>
